@@ -60,6 +60,7 @@ A configuration file can contain the following top-level sections:
 | `[[catalog.hms]]` | No | A Hive Metastore catalog. |
 | `[[catalog.glue]]` | No | An AWS Glue catalog. |
 | `[[catalog.paimon-fs]]` | No | A Paimon filesystem catalog. |
+| `[[catalog.iceberg-hadoop]]` | No | An Iceberg Hadoop warehouse. |
 | `[[catalog.iceberg-rest]]` | No | An Iceberg REST catalog. |
 | `[[catalog.tpch]]` | No | Generated TPC-H data. |
 | `[[catalog.tpcds]]` | No | Generated TPC-DS data. |

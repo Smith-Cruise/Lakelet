@@ -52,6 +52,7 @@ options for the new table separately.
 
 ## Supported Catalogs
 
+- [Iceberg Hadoop](../catalogs/iceberg-hadoop.md) — Creates unpartitioned Iceberg tables.
 - [Paimon FileSystem](../catalogs/paimon-filesystem.md) — Creates tables under its configured warehouse and defaults to `USING PAIMON`.
 
 ## Examples

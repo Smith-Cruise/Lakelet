@@ -14,6 +14,7 @@ you specify `IF NOT EXISTS`.
 
 ## Supported Catalogs
 
+- [Iceberg Hadoop](../catalogs/iceberg-hadoop.md)
 - [Paimon FileSystem](../catalogs/paimon-filesystem.md)
 
 ## Examples

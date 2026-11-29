@@ -16,6 +16,7 @@ qualified name.
 
 ## Supported Catalogs
 
+- [Iceberg Hadoop](../catalogs/iceberg-hadoop.md) — Dropping a table deletes its warehouse directory, including its data and metadata.
 - [Paimon FileSystem](../catalogs/paimon-filesystem.md) — Dropping a table deletes its warehouse directory, including its data and metadata.
 
 ## Examples

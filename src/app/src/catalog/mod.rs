@@ -12,6 +12,7 @@ pub(crate) mod table_format;
 use crate::LakeletContext;
 use crate::catalog::glue::GlueCatalog;
 use crate::catalog::hms::HMSCatalog;
+use crate::catalog::iceberg::hadoop::IcebergHadoopCatalog;
 use crate::catalog::iceberg::rest::IcebergRestCatalog;
 use crate::catalog::internal::InternalCatalog;
 use crate::catalog::paimon_fs::PaimonFSCatalog;
@@ -154,6 +155,9 @@ fn build_catalog_provider(
             benchmark::BenchmarkKind::Tpcds,
             lakelet_context.runtime_manager.cpu_handle(),
         )),
+        CatalogConfig::IcebergHadoop(config) => {
+            Arc::new(IcebergHadoopCatalog::try_new(Arc::new(config))?)
+        }
         CatalogConfig::IcebergRest(config) => Arc::new(IcebergRestCatalog::new(Arc::new(config))),
         CatalogConfig::Internal => Arc::new(InternalCatalog::new(lakelet_context.clone())),
         CatalogConfig::HMS(hms_catalog) => Arc::new(HMSCatalog::new(

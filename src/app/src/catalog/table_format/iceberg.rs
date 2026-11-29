@@ -1,21 +1,35 @@
 use crate::catalog::table_format::iceberg::iceberg_file_io::IcebergStorageFactory;
-use crate::table_format::iceberg::iceberg_metadata_table_provider::IcebergMetadataTableProvider;
 use crate::table_format::iceberg::iceberg_table_provider::IcebergTableProvider;
 use crate::table_format::metadata_table::MetadataTableType;
 use datafusion::catalog::TableProvider;
 use datafusion::common::ResolvedTableReference;
 use datafusion::common::Result;
 use datafusion::error::DataFusionError;
+use iceberg::inspect::MetadataTableType as IcebergMetadataTableType;
 use iceberg::io::{FileIO, FileIOBuilder};
 use iceberg::table::StaticTable;
 use iceberg::{NamespaceIdent, TableIdent};
+use iceberg_datafusion::metadata::IcebergMetadataTableProvider;
 use lakelet_storage::storage::{Storage, parse_location_schema_authority};
 use std::sync::Arc;
 
 pub(crate) mod iceberg_file_io;
-mod iceberg_metadata_scan;
-pub mod iceberg_metadata_table_provider;
 pub(crate) mod iceberg_table_provider;
+
+impl TryFrom<MetadataTableType> for IcebergMetadataTableType {
+    type Error = DataFusionError;
+
+    fn try_from(metadata_type: MetadataTableType) -> Result<Self> {
+        match metadata_type {
+            MetadataTableType::Snapshots => Ok(Self::Snapshots),
+            MetadataTableType::Manifests => Ok(Self::Manifests),
+            MetadataTableType::History => Ok(Self::History),
+            _ => Err(DataFusionError::NotImplemented(format!(
+                "iceberg metadata table {metadata_type:?} is not supported"
+            ))),
+        }
+    }
+}
 
 pub struct IcebergTableProviderFactory {}
 
@@ -41,9 +55,10 @@ impl IcebergTableProviderFactory {
                 .into_table();
 
         if let Some(metadata_table_type) = metadata_table_type {
-            let iceberg_metadata_table_provider =
-                IcebergMetadataTableProvider::try_new(iceberg_table, metadata_table_type)?;
-            Ok(Arc::new(iceberg_metadata_table_provider))
+            Ok(Arc::new(IcebergMetadataTableProvider::new(
+                iceberg_table,
+                metadata_table_type.try_into()?,
+            )))
         } else {
             let iceberg_table = IcebergTableProvider::try_new_from_table(
                 table_reference,

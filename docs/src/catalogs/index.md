@@ -9,6 +9,7 @@ Lakelet supports these catalogs:
 - [HMS](hms.md)
 - [Glue](glue.md)
 - [Paimon FileSystem](paimon-filesystem.md)
+- [Iceberg Hadoop](iceberg-hadoop.md)
 - [Iceberg REST](iceberg-rest.md)
 - [TPC-H](tpch.md)
 - [TPC-DS](tpcds.md)

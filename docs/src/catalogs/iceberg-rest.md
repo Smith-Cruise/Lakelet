@@ -4,8 +4,8 @@ icon: lucide/database
 
 # Iceberg REST
 
-Use `[[catalog.iceberg-rest]]` to access existing Iceberg tables through a REST
-catalog. Lakelet reuses `iceberg-rust` for REST requests and reads.
+Use `[[catalog.iceberg-rest]]` to query existing Iceberg tables and append rows
+with [`INSERT INTO`](../sql/insert.md).
 
 | Option | Type | Required | Description |
 | --- | --- | --- | --- |

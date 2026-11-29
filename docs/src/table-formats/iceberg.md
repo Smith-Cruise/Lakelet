@@ -21,6 +21,9 @@ The same as `iceberg-rust`.
 | Operation | Notes |
 | --- | --- |
 | `SELECT` | |
+| [`CREATE TABLE`](../sql/create-table.md) | Unpartitioned tables in the [Iceberg Hadoop catalog](../catalogs/iceberg-hadoop.md). |
+| [`DROP TABLE`](../sql/drop-table.md) | Supported in the [Iceberg Hadoop catalog](../catalogs/iceberg-hadoop.md). |
+| [`INSERT INTO`](../sql/insert.md) | Append in the Iceberg REST and Iceberg Hadoop catalogs. |
 | [`DESCRIBE`](../sql/describe.md) | |
 | [`SHOW CREATE TABLE`](../sql/show-create-table.md) | |
 

@@ -41,7 +41,7 @@ percent-encoding = "2.3"
 iceberg = { git = "https://github.com/apache/iceberg-rust", rev = "5b82ab99aeaf50bf4f5b3b776ac9cd6380a5f3e3" }
 iceberg-datafusion = { git = "https://github.com/apache/datafusion-iceberg", rev = "b641e5ebe9e92967499ae7e440ba10d7797712df" }
 iceberg-catalog-rest = { git = "https://github.com/apache/iceberg-rust", rev = "5b82ab99aeaf50bf4f5b3b776ac9cd6380a5f3e3" }
-opendal = { version = "0.58.1", features = ["services-s3", "services-oss", "services-hdfs-native"] }
+opendal = { version = "0.58.1", features = ["services-s3", "services-oss", "services-hdfs-native", "services-fs"] }
 object_store_opendal = "0.58.0"
 deltalake = { version = "1.1.2", features = ["datafusion"] }
 paimon = { version = "0.5.0", features = ["storage-s3", "storage-oss", "storage-hdfs"] }
