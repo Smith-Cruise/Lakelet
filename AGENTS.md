@@ -1,17 +1,6 @@
 ## Project description
 Lakelet is a Datafusion based query engine. It focuses on data lake query.
 
-### Supported table format
-* Iceberg (parquet)
-* Delta Lake (parquet)
-* Paimon (parquet)
-* Hive (textfile, parquet)
-
-### Supported catalogs
-* HMS
-* Glue
-* Paimon filesystem catalog
-
 ## Agents rules
 Agents should follow below rules:
 
