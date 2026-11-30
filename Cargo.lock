@@ -4703,6 +4703,7 @@ dependencies = [
  "datafusion",
  "datafusion-cli",
  "deltalake",
+ "flate2",
  "futures",
  "hive_metastore",
  "iceberg",
@@ -4721,6 +4722,7 @@ dependencies = [
  "rust-embed",
  "rustyline",
  "serde",
+ "serde_json",
  "sqlparser",
  "sysinfo 0.39.6",
  "tempfile",
@@ -5650,6 +5652,7 @@ dependencies = [
  "opendal-layer-logging",
  "opendal-layer-retry 0.58.1",
  "opendal-layer-timeout",
+ "opendal-service-fs 0.58.1",
  "opendal-service-hdfs-native 0.58.1",
  "opendal-service-oss 0.58.1",
  "opendal-service-s3 0.58.1",
@@ -5787,6 +5790,20 @@ checksum = "a704141924500f3803c05ed871b53305d2a2f11cb5ef20160c3ee688a1857f66"
 dependencies = [
  "opendal-core 0.58.1",
  "tokio",
+]
+
+[[package]]
+name = "opendal-service-fs"
+version = "0.58.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "826c4e17a30643b888fe983897f9a4b23b07066e1d069727a923cc8fb419a702"
+dependencies = [
+ "bytes",
+ "log",
+ "opendal-core 0.58.1",
+ "serde",
+ "tokio",
+ "xattr",
 ]
 
 [[package]]
@@ -6107,7 +6124,7 @@ dependencies = [
  "opendal-core 0.59.5",
  "opendal-http-transport-reqwest 0.59.5",
  "opendal-layer-retry 0.59.5",
- "opendal-service-fs",
+ "opendal-service-fs 0.59.5",
  "opendal-service-hdfs-native 0.59.5",
  "opendal-service-oss 0.59.5",
  "opendal-service-s3 0.59.5",

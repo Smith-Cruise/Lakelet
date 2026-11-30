@@ -65,19 +65,19 @@ fn namespace_from_schema(name: &str) -> Result<NamespaceIdent> {
 
 pub(crate) struct IcebergRestCatalog {
     config: Arc<IcebergRestCatalogConfig>,
-    inner: Arc<OnceCell<Arc<dyn Catalog>>>,
+    inner_catalog: Arc<OnceCell<Arc<dyn Catalog>>>,
 }
 
 impl IcebergRestCatalog {
     pub(crate) fn new(config: Arc<IcebergRestCatalogConfig>) -> Self {
         Self {
             config,
-            inner: Arc::new(OnceCell::new()),
+            inner_catalog: Arc::new(OnceCell::new()),
         }
     }
 
-    async fn client(&self) -> Result<Arc<dyn Catalog>> {
-        self.inner
+    async fn get_inner_catalog(&self) -> Result<Arc<dyn Catalog>> {
+        self.inner_catalog
             .get_or_try_init(|| async {
                 let client = RestCatalogBuilder::default()
                     .with_storage_factory(Arc::new(IcebergStorageFactory::new(
@@ -97,7 +97,7 @@ impl IcebergRestCatalog {
 impl LakeletCatalogProvider for IcebergRestCatalog {
     async fn list_schema_names(&self) -> Result<Vec<String>> {
         let mut names: Vec<_> = self
-            .client()
+            .get_inner_catalog()
             .await?
             .list_namespaces(None)
             .await
@@ -111,7 +111,7 @@ impl LakeletCatalogProvider for IcebergRestCatalog {
 
     async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
         Ok(self
-            .client()
+            .get_inner_catalog()
             .await?
             .list_tables(&namespace_from_schema(schema_name)?)
             .await
@@ -122,7 +122,7 @@ impl LakeletCatalogProvider for IcebergRestCatalog {
     }
 
     async fn schema_exist(&self, schema_name: &str) -> Result<bool> {
-        self.client()
+        self.get_inner_catalog()
             .await?
             .namespace_exists(&namespace_from_schema(schema_name)?)
             .await
@@ -133,7 +133,7 @@ impl LakeletCatalogProvider for IcebergRestCatalog {
 #[async_trait]
 impl AsyncCatalogProvider for IcebergRestCatalog {
     async fn schema(&self, name: &str) -> Result<Option<Arc<dyn AsyncSchemaProvider>>> {
-        let client = self.client().await?;
+        let client = self.get_inner_catalog().await?;
         let namespace = namespace_from_schema(name)?;
         if !client
             .namespace_exists(&namespace)
@@ -143,9 +143,9 @@ impl AsyncCatalogProvider for IcebergRestCatalog {
             return Ok(None);
         }
         Ok(Some(Arc::new(IcebergSchema {
+            inner_catalog: client,
             catalog_name: self.config.name.clone(),
             namespace,
-            client,
         })))
     }
 }

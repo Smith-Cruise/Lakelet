@@ -18,6 +18,7 @@ nav = [
       { "HMS" = "catalogs/hms.md" },
       { "Glue" = "catalogs/glue.md" },
       { "Paimon FileSystem" = "catalogs/paimon-filesystem.md" },
+      { "Iceberg Hadoop" = "catalogs/iceberg-hadoop.md" },
       { "Iceberg REST" = "catalogs/iceberg-rest.md" },
       { "TPC-H" = "catalogs/tpch.md" },
       { "TPC-DS" = "catalogs/tpcds.md" },

@@ -125,6 +125,13 @@ Run queries, explore tables and execute scripts from your terminal.
   <td><span class="ll-no" role="img" aria-label="Not served by this catalog">—</span></td>
 </tr>
 <tr>
+  <th><img src="assets/logos/iceberg-icon.png" alt=""> Iceberg Hadoop</th>
+  <td><span class="ll-yes" role="img" aria-label="Supported" title="Supported"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="square" stroke-linejoin="miter"><polyline points="20 6 9 17 4 12"></polyline></svg></span></td>
+  <td><span class="ll-no" role="img" aria-label="Not served by this catalog">—</span></td>
+  <td><span class="ll-no" role="img" aria-label="Not served by this catalog">—</span></td>
+  <td><span class="ll-no" role="img" aria-label="Not served by this catalog">—</span></td>
+</tr>
+<tr>
   <th><img src="assets/logos/paimon-icon.svg" alt=""> Paimon FileSystem</th>
   <td><span class="ll-no" role="img" aria-label="Not served by this catalog">—</span></td>
   <td><span class="ll-no" role="img" aria-label="Not served by this catalog">—</span></td>

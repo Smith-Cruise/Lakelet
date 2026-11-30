@@ -1,3 +1,4 @@
+pub(super) mod hadoop;
 pub(super) mod rest;
 mod schema;
 

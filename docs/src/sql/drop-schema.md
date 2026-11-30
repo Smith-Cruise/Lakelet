@@ -17,6 +17,7 @@ requires `CASCADE`.
 
 ## Supported Catalogs
 
+- [Iceberg Hadoop](../catalogs/iceberg-hadoop.md) — `CASCADE` also deletes the tables and data in that schema.
 - [Paimon FileSystem](../catalogs/paimon-filesystem.md) — `CASCADE` also deletes the data in those tables.
 
 ## Examples

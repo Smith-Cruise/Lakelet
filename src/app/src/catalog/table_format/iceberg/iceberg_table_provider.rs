@@ -6,17 +6,21 @@ use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::Result;
 use datafusion::common::{DataFusionError, ResolvedTableReference};
 use datafusion::datasource::TableType;
+use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::{Expr, TableProviderFilterPushDown};
 use datafusion::physical_plan::ExecutionPlan;
 use iceberg::arrow::schema_to_arrow_schema;
 use iceberg::spec::Transform;
 use iceberg::table::Table;
-use iceberg_datafusion::IcebergStaticTableProvider;
+use iceberg::{Catalog, TableIdent};
+use iceberg_datafusion::{IcebergCatalogTableProvider, IcebergStaticTableProvider};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct IcebergTableProvider {
-    inner: IcebergStaticTableProvider,
+    inner_table: IcebergStaticTableProvider,
+    // The catalog and table identifier are only required for writes.
+    inner_catalog: Option<(Arc<dyn Catalog>, TableIdent)>,
     table_definition: String,
 }
 
@@ -27,13 +31,26 @@ impl IcebergTableProvider {
         table: Table,
     ) -> Result<Self> {
         let table_definition = build_table_definition(&table_reference, &table_location, &table)?;
-        let inner = IcebergStaticTableProvider::try_new_from_table(table)
+        let inner_table = IcebergStaticTableProvider::try_new_from_table(table)
             .await
             .map_err(|e| DataFusionError::External(Box::new(e)))?;
         Ok(IcebergTableProvider {
-            inner,
+            inner_table,
+            inner_catalog: None,
             table_definition,
         })
+    }
+
+    pub(crate) async fn try_new_with_catalog(
+        table_reference: ResolvedTableReference,
+        table_location: String,
+        table: Table,
+        catalog: Arc<dyn Catalog>,
+        ident: TableIdent,
+    ) -> Result<Self> {
+        let mut provider = Self::try_new_from_table(table_reference, table_location, table).await?;
+        provider.inner_catalog = Some((catalog, ident));
+        Ok(provider)
     }
 }
 
@@ -81,11 +98,11 @@ fn build_partition_column_names(table: &Table) -> Result<Vec<String>> {
 #[async_trait]
 impl TableProvider for IcebergTableProvider {
     fn schema(&self) -> Arc<Schema> {
-        self.inner.schema()
+        self.inner_table.schema()
     }
 
     fn table_type(&self) -> TableType {
-        self.inner.table_type()
+        self.inner_table.table_type()
     }
 
     fn get_table_definition(&self) -> Option<&str> {
@@ -99,13 +116,36 @@ impl TableProvider for IcebergTableProvider {
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        self.inner.scan(state, projection, filters, limit).await
+        self.inner_table
+            .scan(state, projection, filters, limit)
+            .await
+    }
+
+    async fn insert_into(
+        &self,
+        state: &dyn Session,
+        input: Arc<dyn ExecutionPlan>,
+        op: InsertOp,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        match &self.inner_catalog {
+            Some((catalog, ident)) => {
+                IcebergCatalogTableProvider::try_new(
+                    catalog.clone(),
+                    ident.namespace.clone(),
+                    &ident.name,
+                )
+                .await?
+                .insert_into(state, input, op)
+                .await
+            }
+            None => self.inner_table.insert_into(state, input, op).await,
+        }
     }
 
     fn supports_filters_pushdown(
         &self,
         filters: &[&Expr],
     ) -> Result<Vec<TableProviderFilterPushDown>> {
-        self.inner.supports_filters_pushdown(filters)
+        self.inner_table.supports_filters_pushdown(filters)
     }
 }

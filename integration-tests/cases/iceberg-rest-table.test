@@ -59,3 +59,30 @@ CREATE TABLE `iceberg_rest`.`iceberg_rest_db`.`orders`
 PARTITIONED BY (`dt`)
 USING ICEBERG
 LOCATION 's3://lakelet-e2e/warehouse/iceberg_rest_db.db/orders'
+
+-- QUERY
+INSERT INTO iceberg_rest.iceberg_rest_db.orders VALUES
+    (5, 'erin', 3.25, '2026-06-24'),
+    (6, NULL, NULL, '2026-06-25');
+-- EXPECTED
+count
+2
+
+-- QUERY
+SELECT id, name, amount, dt
+FROM iceberg_rest.iceberg_rest_db.orders
+ORDER BY id;
+-- EXPECTED
+id,name,amount,dt
+1,alice,10.50,2026-06-25
+2,bob,20.25,2026-06-25
+3,carol,7.00,2026-06-24
+4,dave,12.30,2026-06-24
+5,erin,3.25,2026-06-24
+6,,,2026-06-25
+
+-- QUERY
+SELECT count(*) FROM iceberg_rest.iceberg_rest_db.`orders$snapshots`;
+-- EXPECTED
+count(*)
+2

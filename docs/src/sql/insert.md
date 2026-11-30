@@ -17,11 +17,13 @@ column list specifies which column receives each input value. Without a
 column list, values follow the table's column order. The result includes a
 `count` of the rows written.
 
-On [Paimon tables](../table-formats/paimon.md#supported-operations), `INSERT INTO`
-writes rows using the table's configured merge behavior. `INSERT OVERWRITE`
-replaces all rows in an unpartitioned table. In a partitioned table, it
-replaces the entire contents of each partition present in the input and
-preserves the other partitions.
+## Supported Catalogs
+
+| Catalogs | Table format | `INSERT INTO` | `INSERT OVERWRITE` |
+| --- | --- | --- | --- |
+| [Iceberg Hadoop](../catalogs/iceberg-hadoop.md), [Iceberg REST](../catalogs/iceberg-rest.md) | Iceberg | Appends rows. | Unsupported. |
+| [Paimon FileSystem](../catalogs/paimon-filesystem.md), [HMS](../catalogs/hms.md), [Glue](../catalogs/glue.md) | [Paimon](../table-formats/paimon.md#supported-operations) | Writes rows using the table's configured merge behavior. | Replaces each partition present in the input. For an unpartitioned table, replaces all rows. |
+| [HMS](../catalogs/hms.md), [Glue](../catalogs/glue.md) | [Delta Lake](../table-formats/delta-lake.md#supported-operations) | Appends rows. | Replaces all rows in the table. |
 
 ## Examples
 
