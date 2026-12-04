@@ -2,6 +2,7 @@ mod ddl;
 
 use crate::catalog::{
     CallProcedureRequest, CreateTableOutcome, CreateTableRequest, LakeletCatalogProvider,
+    TableMeta, TableType,
 };
 use crate::context::LakeletContext;
 use crate::table_format::paimon::PaimonTableProviderFactory;
@@ -153,11 +154,18 @@ impl LakeletCatalogProvider for PaimonFSCatalog {
             .map_err(to_datafusion_error)
     }
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
-        self.inner_catalog
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>> {
+        Ok(self
+            .inner_catalog
             .list_tables(schema_name)
             .await
-            .map_err(to_datafusion_error)
+            .map_err(to_datafusion_error)?
+            .into_iter()
+            .map(|table_name| TableMeta {
+                table_name,
+                table_type: TableType::BaseTable,
+            })
+            .collect())
     }
 
     async fn schema_exist(&self, schema_name: &str) -> Result<bool> {
@@ -398,7 +406,13 @@ mod tests {
             .unwrap();
 
         assert_eq!(catalog.list_schema_names().await.unwrap(), vec!["db1"]);
-        assert_eq!(catalog.list_table_names("db1").await.unwrap(), vec!["t1"]);
+        assert_eq!(
+            catalog.list_tables("db1").await.unwrap(),
+            vec![TableMeta {
+                table_name: "t1".into(),
+                table_type: TableType::BaseTable,
+            }]
+        );
         assert!(catalog.schema_exist("db1").await.unwrap());
         assert!(!catalog.schema_exist("db_missing").await.unwrap());
 
@@ -430,14 +444,20 @@ mod tests {
                 "{sql}: {error}"
             );
             assert_eq!(catalog.list_schema_names().await.unwrap(), vec!["db1"]);
-            assert_eq!(catalog.list_table_names("db1").await.unwrap(), vec!["t1"]);
+            assert_eq!(
+                catalog.list_tables("db1").await.unwrap(),
+                vec![TableMeta {
+                    table_name: "t1".into(),
+                    table_type: TableType::BaseTable,
+                }]
+            );
         }
 
         session
             .sql("CREATE SCHEMA copy DEFAULT COLLATE 'und:ci' OPTIONS (key = 'value') CLONE db1")
             .await
             .unwrap();
-        assert!(catalog.list_table_names("copy").await.unwrap().is_empty());
+        assert!(catalog.list_tables("copy").await.unwrap().is_empty());
         session.sql("DROP SCHEMA copy").await.unwrap();
 
         // Deleting a table removes its data as well as its schema metadata.
@@ -446,7 +466,7 @@ mod tests {
         std::fs::write(data_dir.join("data.parquet"), b"test data").unwrap();
         session.sql("DROP TABLE t1").await.unwrap();
         assert!(!temp_dir.path().join("db1.db/t1").exists());
-        assert!(catalog.list_table_names("db1").await.unwrap().is_empty());
+        assert!(catalog.list_tables("db1").await.unwrap().is_empty());
         let error = session.sql("DROP TABLE t1").await.unwrap_err();
         assert!(error.to_string().contains("Table db1.t1 does not exist"));
         session.sql("DROP TABLE IF EXISTS db1.t1").await.unwrap();
@@ -890,8 +910,11 @@ mod tests {
             assert!(session.sql(sql).await.is_err(), "{sql}");
             assert!(!temp_dir.path().join("db1.db/invalid").exists());
             assert_eq!(
-                catalog.list_table_names("db1").await.unwrap(),
-                vec!["orders"]
+                catalog.list_tables("db1").await.unwrap(),
+                vec![TableMeta {
+                    table_name: "orders".into(),
+                    table_type: TableType::BaseTable,
+                }]
             );
         }
 

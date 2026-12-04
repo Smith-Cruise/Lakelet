@@ -12,7 +12,9 @@ use std::{collections::HashMap, sync::Arc};
 use super::schema::IcebergSchema;
 use super::to_datafusion_error;
 use crate::catalog::table_format::TableFormat;
-use crate::catalog::{CreateTableOutcome, CreateTableRequest, LakeletCatalogProvider};
+use crate::catalog::{
+    CreateTableOutcome, CreateTableRequest, LakeletCatalogProvider, TableMeta, TableType,
+};
 use catalog::HadoopCatalog;
 use lakelet_storage::storage::Storage;
 
@@ -65,14 +67,17 @@ impl LakeletCatalogProvider for IcebergHadoopCatalog {
             .collect())
     }
 
-    async fn list_table_names(&self, schema: &str) -> Result<Vec<String>> {
+    async fn list_tables(&self, schema: &str) -> Result<Vec<TableMeta>> {
         Ok(self
             .catalog
             .list_tables(&NamespaceIdent::new(schema.to_owned()))
             .await
             .map_err(to_datafusion_error)?
             .into_iter()
-            .map(|ident| ident.name)
+            .map(|ident| TableMeta {
+                table_name: ident.name,
+                table_type: TableType::BaseTable,
+            })
             .collect())
     }
 

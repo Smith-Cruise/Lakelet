@@ -59,6 +59,27 @@ pub struct CallProcedureRequest<'a> {
     pub procedure_args: &'a FunctionArguments,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableType {
+    BaseTable,
+    ViewTable,
+}
+
+impl TableType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TableType::BaseTable => "BASE TABLE",
+            TableType::ViewTable => "VIEW",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableMeta {
+    pub table_name: String,
+    pub table_type: TableType,
+}
+
 #[async_trait]
 pub trait LakeletCatalogProvider: AsyncCatalogProvider {
     async fn call_procedure(
@@ -75,7 +96,7 @@ pub trait LakeletCatalogProvider: AsyncCatalogProvider {
 
     async fn list_schema_names(&self) -> Result<Vec<String>>;
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>>;
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>>;
 
     async fn schema_exist(&self, schema_name: &str) -> Result<bool>;
 

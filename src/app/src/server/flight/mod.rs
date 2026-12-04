@@ -778,7 +778,7 @@ mod tests {
             string_column(&batches[0], "table_name"),
             vec![INFORMATION_SCHEMA_SHOW_VARIABLES]
         );
-        assert_eq!(string_column(&batches[0], "table_type"), vec!["TABLE"]);
+        assert_eq!(string_column(&batches[0], "table_type"), vec!["BASE TABLE"]);
         // The table_schema column is never advertised: include_schema is not
         // supported, so this is the one shape a GetTables result has.
         assert!(batches[0].column_by_name("table_schema").is_none());
@@ -809,7 +809,10 @@ mod tests {
             .await
             .expect("get_table_types should succeed");
         let batches = fetch_batches(&mut client, flight_info).await;
-        assert_eq!(string_column(&batches[0], "table_type"), vec!["TABLE"]);
+        assert_eq!(
+            string_column(&batches[0], "table_type"),
+            vec!["BASE TABLE", "VIEW"]
+        );
         Ok(())
     }
 

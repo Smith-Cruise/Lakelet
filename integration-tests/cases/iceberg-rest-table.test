@@ -16,8 +16,8 @@ iceberg_rest_db
 -- QUERY
 SHOW TABLES FROM iceberg_rest.iceberg_rest_db;
 -- EXPECTED
-table_name
-orders
+table_name,table_type
+orders,BASE TABLE
 
 -- QUERY
 SELECT count(*) FROM iceberg_rest.iceberg_rest_db.orders;

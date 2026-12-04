@@ -1,5 +1,5 @@
 use super::{LakeletFlightSqlService, df_error_to_status};
-use crate::catalog::{LakeletCatalogProvider, LakeletCatalogProviderList};
+use crate::catalog::{LakeletCatalogProvider, LakeletCatalogProviderList, TableType};
 use arrow_flight::encode::FlightDataEncoderBuilder;
 use arrow_flight::flight_service_server::FlightService;
 use arrow_flight::sql::metadata::{GetCatalogsBuilder, GetDbSchemasBuilder, GetTablesBuilder};
@@ -11,11 +11,6 @@ use datafusion::arrow::record_batch::RecordBatch;
 use futures::TryStreamExt;
 use std::sync::Arc;
 use tonic::{Response, Status};
-
-/// The only table type Lakelet can report. HMS `get_all_tables` and Glue's
-/// table list both drop the upstream type, so nothing below the catalog layer
-/// distinguishes a view from a table today.
-const TABLE_TYPE: &str = "TABLE";
 
 /// Everything `tables_batch` needs from a `CommandGetTables`, resolved once so
 /// GetFlightInfo and DoGet reject exactly the same requests.
@@ -151,13 +146,17 @@ pub(super) async fn tables_batch(
     // `db_schema_filter_pattern` is a LIKE pattern rather than a name, and `_`
     // - a wildcard - appears in most real schema names. So narrow the schema
     // list with the same kernel the builder uses, and only pay a
-    // `list_table_names` round trip for the schemas that can survive it.
+    // `list_tables` round trip for the schemas that can survive it.
     let schema_names = request
         .catalog
         .list_schema_names()
         .await
         .map_err(df_error_to_status)?;
-    let schema_names = filter_like(schema_names, &request.db_schema_filter_pattern)?;
+    let schema_names = filter_like(
+        schema_names,
+        &request.db_schema_filter_pattern,
+        String::as_str,
+    )?;
 
     let mut builder = GetTablesBuilder::new(
         query.catalog.clone(),
@@ -170,23 +169,23 @@ pub(super) async fn tables_batch(
     // `append` takes a schema either way.
     let empty_schema = Schema::empty();
     for schema_name in schema_names {
-        let mut table_names = request
+        let mut tables = request
             .catalog
-            .list_table_names(&schema_name)
+            .list_tables(&schema_name)
             .await
             .map_err(df_error_to_status)?;
         // The same narrowing as for schemas: the builder would drop these rows
         // anyway, and filtering here keeps them out of the batch it allocates.
         if let Some(pattern) = &request.table_name_filter_pattern {
-            table_names = filter_like(table_names, pattern)?;
+            tables = filter_like(tables, pattern, |table| table.table_name.as_str())?;
         }
-        for table_name in table_names {
+        for table in tables {
             builder
                 .append(
                     &request.catalog_name,
                     &schema_name,
-                    table_name,
-                    TABLE_TYPE,
+                    table.table_name,
+                    table.table_type.as_str(),
                     &empty_schema,
                 )
                 .map_err(Status::from)?;
@@ -197,24 +196,26 @@ pub(super) async fn tables_batch(
 
 pub(super) fn table_types_batch() -> Result<RecordBatch, Status> {
     let mut builder = CommandGetTableTypes {}.into_builder();
-    builder.append(TABLE_TYPE);
+    builder.append(TableType::BaseTable.as_str());
+    builder.append(TableType::ViewTable.as_str());
     builder.build().map_err(Status::from)
 }
 
-/// Keeps the values matching a SQL LIKE `pattern`, using the same kernel the
-/// Flight SQL builders apply when they filter the finished batch.
-fn filter_like(values: Vec<String>, pattern: &str) -> Result<Vec<String>, Status> {
-    let values = StringArray::from(values);
+/// Keeps the values whose key matches a SQL LIKE `pattern`, using the same
+/// kernel the Flight SQL builders apply when they filter the finished batch.
+fn filter_like<T>(
+    values: Vec<T>,
+    pattern: &str,
+    key: impl Fn(&T) -> &str,
+) -> Result<Vec<T>, Status> {
+    let keys: StringArray = values.iter().map(|value| Some(key(value))).collect();
     let pattern = StringArray::new_scalar(pattern);
-    let matches = like(&values, &pattern)
+    let matches = like(&keys, &pattern)
         .map_err(|error| Status::internal(format!("Failed to apply filter pattern: {error}")))?;
     Ok(values
-        .iter()
+        .into_iter()
         .zip(matches.iter())
-        .filter_map(|(value, matched)| match (value, matched) {
-            (Some(value), Some(true)) => Some(value.to_string()),
-            _ => None,
-        })
+        .filter_map(|(value, matched)| (matched == Some(true)).then_some(value))
         .collect())
 }
 

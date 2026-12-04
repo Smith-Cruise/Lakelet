@@ -1,6 +1,6 @@
-use crate::catalog::LakeletCatalogProvider;
 use crate::catalog::common::metastore_ddl::table_location;
 use crate::catalog::table_format::hive::parse_statistics_from_table_properties;
+use crate::catalog::{LakeletCatalogProvider, TableMeta, TableType};
 use crate::context::LakeletContext;
 use crate::table_format::hive::HMSTableSchemaBuilder;
 use crate::table_format::hive::hive_partition::HivePartition;
@@ -195,16 +195,28 @@ impl LakeletCatalogProvider for HMSCatalog {
             .collect())
     }
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>> {
         let hms_client = self.client().await?;
-        let all_tables = hms_client
-            .get_all_tables(schema_name.to_string().into())
+        let mut tables = hms_client
+            .get_table_meta(schema_name.to_owned().into(), "*".to_owned().into(), vec![])
             .await
             .map(from_thrift_exception)
             .map_err(|e| DataFusionError::External(e.into()))??;
-        Ok(all_tables
+        // HMS treats the database argument as a pattern.
+        tables.retain(|t| t.db_name.eq_ignore_ascii_case(schema_name));
+        Ok(tables
             .into_iter()
-            .map(|name| name.to_string())
+            .map(|table| {
+                let table_type = if table.table_type.as_str() == "VIRTUAL_VIEW" {
+                    TableType::ViewTable
+                } else {
+                    TableType::BaseTable
+                };
+                TableMeta {
+                    table_name: table.table_name.to_string(),
+                    table_type,
+                }
+            })
             .collect())
     }
 

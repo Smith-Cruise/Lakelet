@@ -1,7 +1,7 @@
-use crate::catalog::LakeletCatalogProvider;
-use crate::catalog::common::metastore_ddl::{check_drop_type, table_location};
+use crate::catalog::common::metastore_ddl::table_location;
 use crate::catalog::statistics::TableStatisticsRequest;
 use crate::catalog::statistics::glue::GlueTableStatisticsLoader;
+use crate::catalog::{LakeletCatalogProvider, TableMeta, TableType};
 use crate::context::LakeletContext;
 use crate::table_format::hive::GlueTableSchemaBuilder;
 use crate::table_format::hive::hive_partition::HivePartition;
@@ -20,7 +20,6 @@ use datafusion::error::DataFusionError;
 use lakelet_storage::storage::Storage;
 use lakelet_storage::storage_utils::StorageUtils;
 use serde::{Deserialize, Serialize};
-use sqlparser::ast::ObjectType;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
@@ -342,42 +341,29 @@ impl LakeletCatalogProvider for GlueCatalog {
     ) -> Result<()> {
         let db = name.schema_name();
         let client = self.client().await;
+        let Some(output) = handle_missing(client.get_database().name(db).send().await, if_exists)?
+        else {
+            return Ok(());
+        };
         // Glue DeleteDatabase always cascades. Finish listing before deleting any entries.
-        let mut pages = client
-            .get_tables()
-            .database_name(db)
-            .into_paginator()
-            .send();
-        let mut relations = Vec::new();
-        while let Some(response) = pages.next().await {
-            let Some(page) = handle_missing(response, if_exists)? else {
-                return Ok(());
-            };
-            if !cascade && !page.table_list().is_empty() {
-                return exec_err!("Schema {name} is not empty");
-            }
-            for table in page.table_list.unwrap_or_default() {
-                relations.push((table.table_type() == Some("VIRTUAL_VIEW"), table.name));
-            }
+        let mut tables = self.list_tables(db).await?;
+        if !cascade && !tables.is_empty() {
+            return exec_err!("Schema {name} is not empty");
         }
-        relations.sort_by_key(|(is_view, _)| !*is_view);
-        for (is_view, table) in relations {
+        tables.sort_by_key(|table| table.table_type != TableType::ViewTable);
+        for table in tables {
             let name = ResolvedTableReference {
                 catalog: self.config.name.as_str().into(),
                 schema: db.into(),
-                table: table.into(),
+                table: table.table_name.into(),
             };
-            if is_view {
+            if table.table_type == TableType::ViewTable {
                 self.drop_view(&name, true).await?;
             } else {
                 self.drop_table(&name, true).await?;
             }
         }
 
-        let Some(output) = handle_missing(client.get_database().name(db).send().await, if_exists)?
-        else {
-            return Ok(());
-        };
         let result = client.delete_database().name(db).send().await;
         if handle_missing(result, if_exists)?.is_some()
             && let Some(location) = output.database().and_then(|d| d.location_uri())
@@ -394,7 +380,12 @@ impl LakeletCatalogProvider for GlueCatalog {
         let Some(table) = self.get_table(name, if_exists).await? else {
             return Ok(());
         };
-        check_drop_type(name, ObjectType::Table, table.table_type())?;
+        if !matches!(table.table_type(), Some("MANAGED_TABLE" | "EXTERNAL_TABLE")) {
+            return exec_err!(
+                "Cannot DROP TABLE {name}: metastore type is {}",
+                table.table_type().unwrap_or("unknown")
+            );
+        }
         if self.delete_table(name, if_exists).await?
             && table.table_type() == Some("MANAGED_TABLE")
             && let Some(location) = table
@@ -403,16 +394,19 @@ impl LakeletCatalogProvider for GlueCatalog {
                 .filter(|s| !s.is_empty())
         {
             let dir_location = format!("{}/", location.trim_end_matches('/'));
-            if let Err(e) = StorageUtils::delete(&self.config.storage, &dir_location, true).await {
-                eprintln!("Warning: could not delete table directory {location}: {e}");
-            }
+            StorageUtils::delete(&self.config.storage, &dir_location, true).await?;
         }
         Ok(())
     }
 
     async fn drop_view(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
         if let Some(table) = self.get_table(name, if_exists).await? {
-            check_drop_type(name, ObjectType::View, table.table_type())?;
+            if table.table_type() != Some("VIRTUAL_VIEW") {
+                return exec_err!(
+                    "Cannot DROP VIEW {name}: metastore type is {}",
+                    table.table_type().unwrap_or("unknown")
+                );
+            }
             self.delete_table(name, if_exists).await?;
         }
         Ok(())
@@ -434,7 +428,7 @@ impl LakeletCatalogProvider for GlueCatalog {
         Ok(schema_names)
     }
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>> {
         let glue_client = self.client().await;
         let paginator = glue_client
             .get_tables()
@@ -443,15 +437,23 @@ impl LakeletCatalogProvider for GlueCatalog {
             .send();
         tokio::pin!(paginator);
 
-        let mut table_names = Vec::new();
+        let mut tables = Vec::new();
         while let Some(page) = paginator.next().await {
             let page = page.map_err(|e| DataFusionError::External(Box::new(e)))?;
             for table in page.table_list() {
-                table_names.push(table.name.clone());
+                let table_type = if table.table_type() == Some("VIRTUAL_VIEW") {
+                    TableType::ViewTable
+                } else {
+                    TableType::BaseTable
+                };
+                tables.push(TableMeta {
+                    table_name: table.name.clone(),
+                    table_type,
+                });
             }
         }
 
-        Ok(table_names)
+        Ok(tables)
     }
 
     async fn schema_exist(&self, schema_name: &str) -> Result<bool> {

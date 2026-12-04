@@ -385,8 +385,18 @@ mod tests {
             Ok(vec!["db".into()])
         }
 
-        async fn list_table_names(&self, _: &str) -> Result<Vec<String>> {
-            Ok(self.tables.lock().unwrap().keys().cloned().collect())
+        async fn list_tables(&self, _: &str) -> Result<Vec<crate::catalog::TableMeta>> {
+            Ok(self
+                .tables
+                .lock()
+                .unwrap()
+                .keys()
+                .cloned()
+                .map(|table_name| crate::catalog::TableMeta {
+                    table_name,
+                    table_type: crate::catalog::TableType::BaseTable,
+                })
+                .collect())
         }
 
         async fn schema_exist(&self, _: &str) -> Result<bool> {
@@ -559,7 +569,7 @@ mod tests {
             Ok(vec!["sales".into()])
         }
 
-        async fn list_table_names(&self, _: &str) -> Result<Vec<String>> {
+        async fn list_tables(&self, _: &str) -> Result<Vec<crate::catalog::TableMeta>> {
             panic!("DDL routing must not list tables");
         }
 

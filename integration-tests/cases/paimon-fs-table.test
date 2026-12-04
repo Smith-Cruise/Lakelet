@@ -10,8 +10,8 @@ paimon_db
 -- QUERY
 SHOW TABLES FROM paimon_fs.paimon_db;
 -- EXPECTED
-table_name
-orders
+table_name,table_type
+orders,BASE TABLE
 
 -- QUERY
 SELECT count(*) FROM paimon_fs.paimon_db.orders;
