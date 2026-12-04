@@ -11,7 +11,7 @@ use datafusion::catalog::{AsyncCatalogProvider, AsyncSchemaProvider, TableProvid
 use datafusion::common::{ResolvedTableReference, Result, SchemaReference, not_impl_err};
 use datafusion::error::DataFusionError;
 use datafusion::logical_expr::sqlparser::ast::{
-    Expr, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectType, SchemaName, Statement, Value,
+    Expr, FunctionArg, FunctionArgExpr, FunctionArguments, Value,
 };
 use datafusion::prelude::{DataFrame, SessionContext};
 use lakelet_storage::storage::Storage;
@@ -168,67 +168,40 @@ impl LakeletCatalogProvider for PaimonFSCatalog {
         }
     }
 
-    async fn create_schema(&self, name: &SchemaReference, stmt: &Statement) -> Result<()> {
-        let Statement::CreateSchema {
-            schema_name: SchemaName::Simple(_),
-            if_not_exists,
-            with: None,
-            options: None,
-            default_collate_spec: None,
-            clone: None,
-        } = stmt
-        else {
+    async fn create_schema(
+        &self,
+        name: &SchemaReference,
+        schema_location: Option<&str>,
+        if_not_exists: bool,
+    ) -> Result<()> {
+        if schema_location.is_some() {
             return not_impl_err!(
-                "Paimon filesystem catalog only supports CREATE SCHEMA [IF NOT EXISTS] name"
+                "Paimon filesystem catalog does not support CREATE SCHEMA with LOCATION"
             );
-        };
+        }
         self.inner_catalog
-            .create_database(name.schema_name(), *if_not_exists, HashMap::new())
+            .create_database(name.schema_name(), if_not_exists, HashMap::new())
             .await
             .map_err(to_datafusion_error)
     }
 
-    async fn drop_schema(&self, name: &SchemaReference, stmt: &Statement) -> Result<()> {
-        let Statement::Drop {
-            object_type: ObjectType::Schema,
-            if_exists,
-            cascade,
-            purge: false,
-            temporary: false,
-            table: None,
-            ..
-        } = stmt
-        else {
-            return not_impl_err!(
-                "Paimon filesystem catalog only supports DROP SCHEMA [IF EXISTS] name [CASCADE | RESTRICT]"
-            );
-        };
+    async fn drop_schema(
+        &self,
+        name: &SchemaReference,
+        if_exists: bool,
+        cascade: bool,
+    ) -> Result<()> {
         self.inner_catalog
-            .drop_database(name.schema_name(), *if_exists, *cascade)
+            .drop_database(name.schema_name(), if_exists, cascade)
             .await
             .map_err(to_datafusion_error)
     }
 
-    async fn drop_table(&self, name: &ResolvedTableReference, stmt: &Statement) -> Result<()> {
-        let Statement::Drop {
-            object_type: ObjectType::Table,
-            if_exists,
-            cascade: false,
-            restrict: false,
-            purge: false,
-            temporary: false,
-            table: None,
-            ..
-        } = stmt
-        else {
-            return not_impl_err!(
-                "Paimon filesystem catalog only supports DROP TABLE [IF EXISTS] name"
-            );
-        };
+    async fn drop_table(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
         self.inner_catalog
             .drop_table(
                 &Identifier::new(name.schema.as_ref(), name.table.as_ref()),
-                *if_exists,
+                if_exists,
             )
             .await
             .map_err(to_datafusion_error)
@@ -447,14 +420,9 @@ mod tests {
         for sql in [
             "CREATE SCHEMA unauthorized AUTHORIZATION owner",
             "CREATE SCHEMA AUTHORIZATION owner",
-            "CREATE SCHEMA unsupported WITH (key = 'value')",
-            "CREATE SCHEMA unsupported OPTIONS (key = 'value')",
-            "CREATE SCHEMA unsupported DEFAULT COLLATE 'und:ci'",
-            "CREATE SCHEMA unsupported CLONE db1",
-            "DROP TABLE t1 CASCADE",
-            "DROP TABLE t1 RESTRICT",
-            "DROP TABLE t1 PURGE",
-            "DROP SCHEMA db1 PURGE",
+            "CREATE SCHEMA unsupported WITH (LOCATION = '/hive/data/unsupported')",
+            "DROP VIEW v",
+            "DROP VIEW IF EXISTS v",
         ] {
             let error = session.sql(sql).await.unwrap_err();
             assert!(
@@ -464,6 +432,13 @@ mod tests {
             assert_eq!(catalog.list_schema_names().await.unwrap(), vec!["db1"]);
             assert_eq!(catalog.list_table_names("db1").await.unwrap(), vec!["t1"]);
         }
+
+        session
+            .sql("CREATE SCHEMA copy DEFAULT COLLATE 'und:ci' OPTIONS (key = 'value') CLONE db1")
+            .await
+            .unwrap();
+        assert!(catalog.list_table_names("copy").await.unwrap().is_empty());
+        session.sql("DROP SCHEMA copy").await.unwrap();
 
         // Deleting a table removes its data as well as its schema metadata.
         let data_dir = temp_dir.path().join("db1.db/t1/bucket-0");

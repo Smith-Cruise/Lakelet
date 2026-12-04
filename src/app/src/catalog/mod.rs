@@ -1,4 +1,5 @@
 pub(crate) mod benchmark;
+mod common;
 pub(crate) mod glue;
 pub(crate) mod hms;
 mod iceberg;
@@ -6,7 +7,6 @@ pub(crate) mod internal;
 pub(crate) mod manager;
 pub(crate) mod paimon_fs;
 pub(crate) mod statistics;
-pub(crate) mod table_definition_builder;
 pub(crate) mod table_format;
 
 use crate::LakeletContext;
@@ -17,16 +17,16 @@ use crate::catalog::iceberg::rest::IcebergRestCatalog;
 use crate::catalog::internal::InternalCatalog;
 use crate::catalog::paimon_fs::PaimonFSCatalog;
 use async_trait::async_trait;
+pub(crate) use common::table_definition_builder::TableDefinitionBuilder;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::catalog::{AsyncCatalogProvider, AsyncCatalogProviderList};
 use datafusion::common::{ResolvedTableReference, Result, SchemaReference, not_impl_err};
-use datafusion::logical_expr::sqlparser::ast::{CreateTable, FunctionArguments, Statement};
+use datafusion::logical_expr::sqlparser::ast::{CreateTable, FunctionArguments};
 use datafusion::prelude::{DataFrame, SessionContext};
 pub(crate) use internal::{INFORMATION_SCHEMA_SHOW_VARIABLES, INTERNAL_CATALOG};
 pub(crate) use manager::{CatalogConfig, CatalogConfigs, CatalogManager};
 use std::collections::HashMap;
 use std::sync::Arc;
-pub(crate) use table_definition_builder::TableDefinitionBuilder;
 use table_format::TableFormat;
 
 /// A catalog-independent CREATE TABLE request retaining the SQL type information.
@@ -92,18 +92,33 @@ pub trait LakeletCatalogProvider: AsyncCatalogProvider {
         )
     }
 
-    /// Create a schema at the fully resolved destination using the original SQL definition.
-    async fn create_schema(&self, name: &SchemaReference, _stmt: &Statement) -> Result<()> {
+    /// Create a schema, skipping an existing schema when SQL specifies IF NOT EXISTS.
+    async fn create_schema(
+        &self,
+        name: &SchemaReference,
+        _schema_location: Option<&str>,
+        _if_not_exists: bool,
+    ) -> Result<()> {
         not_impl_err!("CREATE SCHEMA {name} is not supported")
     }
 
-    /// Drop a table at the fully resolved destination using the original SQL options.
-    async fn drop_table(&self, name: &ResolvedTableReference, _stmt: &Statement) -> Result<()> {
+    /// Drop a table at the fully resolved destination.
+    async fn drop_table(&self, name: &ResolvedTableReference, _if_exists: bool) -> Result<()> {
         not_impl_err!("DROP TABLE {name} is not supported")
     }
 
-    /// Drop a schema at the fully resolved destination using the original SQL options.
-    async fn drop_schema(&self, name: &SchemaReference, _stmt: &Statement) -> Result<()> {
+    /// Drop a persistent view at the fully resolved destination.
+    async fn drop_view(&self, name: &ResolvedTableReference, _if_exists: bool) -> Result<()> {
+        not_impl_err!("DROP VIEW {name} is not supported")
+    }
+
+    /// Drop a schema, optionally including its contents.
+    async fn drop_schema(
+        &self,
+        name: &SchemaReference,
+        _if_exists: bool,
+        _cascade: bool,
+    ) -> Result<()> {
         not_impl_err!("DROP SCHEMA {name} is not supported")
     }
 }

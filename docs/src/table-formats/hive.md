@@ -80,6 +80,10 @@ Lakelet reads Hive Avro tables that use `AvroSerDe`.
 | `SELECT` | |
 | [`DESCRIBE`](../sql/describe.md) | |
 | [`SHOW CREATE TABLE`](../sql/show-create-table.md) | |
+| [`CREATE SCHEMA`](../sql/create-schema.md) | |
+| [`DROP SCHEMA`](../sql/drop-schema.md) | |
+| [`DROP TABLE`](../sql/drop-table.md) | |
+| [`DROP VIEW`](../sql/drop-view.md) | |
 
 ## Metadata Table
 

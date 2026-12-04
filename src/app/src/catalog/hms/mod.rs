@@ -1,4 +1,5 @@
 use crate::catalog::LakeletCatalogProvider;
+use crate::catalog::common::metastore_ddl::table_location;
 use crate::catalog::table_format::hive::parse_statistics_from_table_properties;
 use crate::context::LakeletContext;
 use crate::table_format::hive::HMSTableSchemaBuilder;
@@ -9,12 +10,13 @@ use crate::table_format::table_provider_builder::TableProviderBuilder;
 use crate::table_format::{TableFormat, parse_table_reference};
 use async_trait::async_trait;
 use datafusion::catalog::{AsyncCatalogProvider, AsyncSchemaProvider, TableProvider};
-use datafusion::common::ResolvedTableReference;
+use datafusion::common::{ResolvedTableReference, SchemaReference};
 use datafusion::common::{Result, Statistics};
 use datafusion::error::DataFusionError;
 use hive_metastore::{
-    GetTableRequest, ThriftHiveMetastoreClient, ThriftHiveMetastoreClientBuilder,
-    ThriftHiveMetastoreGetDatabaseException,
+    Database, GetTableRequest, ThriftHiveMetastoreClient, ThriftHiveMetastoreClientBuilder,
+    ThriftHiveMetastoreCreateDatabaseException, ThriftHiveMetastoreDropDatabaseException,
+    ThriftHiveMetastoreDropTableException, ThriftHiveMetastoreGetDatabaseException,
 };
 use lakelet_storage::storage::Storage;
 use serde::{Deserialize, Serialize};
@@ -95,8 +97,91 @@ impl HMSCatalog {
     }
 }
 
+fn hms_table_location(table: &hive_metastore::Table) -> Option<&str> {
+    let property = |key: &str| table.parameters.as_ref()?.get(key).map(|s| s.as_str());
+    table_location(
+        property("table_type"),
+        property("paimon_location"),
+        table.sd.as_ref().and_then(|sd| sd.location.as_deref()),
+    )
+}
+
 #[async_trait]
 impl LakeletCatalogProvider for HMSCatalog {
+    async fn create_schema(
+        &self,
+        name: &SchemaReference,
+        schema_location: Option<&str>,
+        if_not_exists: bool,
+    ) -> Result<()> {
+        let database = Database {
+            name: Some(name.schema_name().to_owned().into()),
+            location_uri: schema_location.map(|s| s.to_owned().into()),
+            ..Default::default()
+        };
+        match self
+            .client()
+            .await?
+            .create_database(database)
+            .await
+            .map_err(|e| DataFusionError::External(Box::new(e)))?
+        {
+            MaybeException::Exception(ThriftHiveMetastoreCreateDatabaseException::O1(_))
+                if if_not_exists =>
+            {
+                Ok(())
+            }
+            result => from_thrift_exception(result),
+        }
+    }
+
+    async fn drop_schema(
+        &self,
+        name: &SchemaReference,
+        if_exists: bool,
+        cascade: bool,
+    ) -> Result<()> {
+        match self
+            .client()
+            .await?
+            .drop_database(name.schema_name().to_owned().into(), true, cascade)
+            .await
+            .map_err(|e| DataFusionError::External(Box::new(e)))?
+        {
+            MaybeException::Exception(ThriftHiveMetastoreDropDatabaseException::O1(_))
+                if if_exists =>
+            {
+                Ok(())
+            }
+            result => from_thrift_exception(result),
+        }
+    }
+
+    async fn drop_table(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
+        match self
+            .client()
+            .await?
+            .drop_table(
+                name.schema.as_ref().to_owned().into(),
+                name.table.as_ref().to_owned().into(),
+                true,
+            )
+            .await
+            .map_err(|e| DataFusionError::External(Box::new(e)))?
+        {
+            MaybeException::Exception(ThriftHiveMetastoreDropTableException::O1(_))
+                if if_exists =>
+            {
+                Ok(())
+            }
+            result => from_thrift_exception(result),
+        }
+    }
+
+    async fn drop_view(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
+        self.drop_table(name, if_exists).await
+    }
+
     async fn list_schema_names(&self) -> Result<Vec<String>> {
         let hms_client = self.client().await?;
         let all_database_names = hms_client
@@ -209,12 +294,8 @@ impl AsyncSchemaProvider for HMSSchema {
         let storage_descriptor = hms_table.sd.as_ref().ok_or_else(|| {
             DataFusionError::Internal("Storage descriptor not existed".to_string())
         })?;
-        // TODO: For Paimon Hive catalogs with location-in-properties=true, derive the
-        // table location from table properties before falling back to sd.location.
-        let table_location = storage_descriptor
-            .location
-            .as_ref()
-            .map(ToString::to_string)
+        let table_location = hms_table_location(&hms_table)
+            .map(str::to_owned)
             .ok_or_else(|| DataFusionError::Internal("location not existed".to_string()))?;
         let table_format = TableFormatDetector::default()
             .with_table_properties(&hms_table_properties)

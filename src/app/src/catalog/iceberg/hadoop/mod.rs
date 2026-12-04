@@ -7,7 +7,6 @@ use datafusion::common::{ResolvedTableReference, Result, SchemaReference, not_im
 use iceberg::spec::FormatVersion;
 use iceberg::{Catalog, ErrorKind, NamespaceIdent, TableCreation, TableIdent};
 use serde::{Deserialize, Serialize};
-use sqlparser::ast::{ObjectType, SchemaName, Statement};
 use std::{collections::HashMap, sync::Arc};
 
 use super::schema::IcebergSchema;
@@ -88,20 +87,17 @@ impl LakeletCatalogProvider for IcebergHadoopCatalog {
         Some(TableFormat::Iceberg)
     }
 
-    async fn create_schema(&self, name: &SchemaReference, stmt: &Statement) -> Result<()> {
-        let Statement::CreateSchema {
-            schema_name: SchemaName::Simple(_),
-            if_not_exists,
-            with: None,
-            options: None,
-            default_collate_spec: None,
-            clone: None,
-        } = stmt
-        else {
+    async fn create_schema(
+        &self,
+        name: &SchemaReference,
+        schema_location: Option<&str>,
+        if_not_exists: bool,
+    ) -> Result<()> {
+        if schema_location.is_some() {
             return not_impl_err!(
-                "Iceberg Hadoop catalog supports CREATE SCHEMA [IF NOT EXISTS] name"
+                "Iceberg Hadoop catalog does not support CREATE SCHEMA with LOCATION"
             );
-        };
+        }
         match self
             .catalog
             .create_namespace(
@@ -111,7 +107,7 @@ impl LakeletCatalogProvider for IcebergHadoopCatalog {
             .await
         {
             Ok(_) => Ok(()),
-            Err(e) if *if_not_exists && e.kind() == ErrorKind::NamespaceAlreadyExists => Ok(()),
+            Err(e) if if_not_exists && e.kind() == ErrorKind::NamespaceAlreadyExists => Ok(()),
             Err(e) => Err(to_datafusion_error(e)),
         }
     }
@@ -145,22 +141,7 @@ impl LakeletCatalogProvider for IcebergHadoopCatalog {
         }
     }
 
-    async fn drop_table(&self, name: &ResolvedTableReference, stmt: &Statement) -> Result<()> {
-        let Statement::Drop {
-            object_type: ObjectType::Table,
-            if_exists,
-            cascade: false,
-            restrict: false,
-            purge: false,
-            temporary: false,
-            table: None,
-            ..
-        } = stmt
-        else {
-            return not_impl_err!(
-                "Iceberg Hadoop catalog only supports DROP TABLE [IF EXISTS] name"
-            );
-        };
+    async fn drop_table(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
         let ident = TableIdent::new(
             NamespaceIdent::new(name.schema.to_string()),
             name.table.to_string(),
@@ -168,7 +149,7 @@ impl LakeletCatalogProvider for IcebergHadoopCatalog {
         match self.catalog.drop_table(&ident).await {
             Ok(()) => Ok(()),
             Err(e)
-                if *if_exists
+                if if_exists
                     && matches!(
                         e.kind(),
                         ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
@@ -180,30 +161,21 @@ impl LakeletCatalogProvider for IcebergHadoopCatalog {
         }
     }
 
-    async fn drop_schema(&self, name: &SchemaReference, stmt: &Statement) -> Result<()> {
-        let Statement::Drop {
-            object_type: ObjectType::Schema,
-            if_exists,
-            cascade,
-            purge: false,
-            temporary: false,
-            table: None,
-            ..
-        } = stmt
-        else {
-            return not_impl_err!(
-                "Iceberg Hadoop catalog only supports DROP SCHEMA [IF EXISTS] name [CASCADE | RESTRICT]"
-            );
-        };
+    async fn drop_schema(
+        &self,
+        name: &SchemaReference,
+        if_exists: bool,
+        cascade: bool,
+    ) -> Result<()> {
         let ns = NamespaceIdent::new(name.schema_name().to_owned());
-        let result = if *cascade {
+        let result = if cascade {
             self.catalog.drop_namespace_cascade(&ns).await
         } else {
             self.catalog.drop_namespace(&ns).await
         };
         match result {
             Ok(()) => Ok(()),
-            Err(e) if *if_exists && e.kind() == ErrorKind::NamespaceNotFound => Ok(()),
+            Err(e) if if_exists && e.kind() == ErrorKind::NamespaceNotFound => Ok(()),
             Err(e) => Err(to_datafusion_error(e)),
         }
     }
@@ -216,6 +188,7 @@ mod tests {
     use crate::catalog::{CatalogConfigs, LakeletCatalogProviderList};
     use crate::sql::session::ExtendedSessionContext;
     use datafusion::arrow::util::display::array_value_to_string;
+    use datafusion::common::DataFusionError;
     use datafusion::execution::runtime_env::RuntimeEnv;
     use tempfile::TempDir;
 
@@ -264,8 +237,13 @@ mod tests {
         ]));
 
         // CREATE SCHEMA / IF NOT EXISTS
+        let error = session
+            .sql("CREATE SCHEMA lake.custom WITH (LOCATION = '/custom')")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, DataFusionError::NotImplemented(_)));
         session
-            .sql("CREATE SCHEMA lake.sales")
+            .sql("CREATE SCHEMA lake.sales OPTIONS (key = 'value')")
             .await
             .unwrap()
             .collect()

@@ -481,10 +481,6 @@ mod tests {
             ),
             ("DROP TABLE paimon_fs.db1.missing", "does not exist"),
             ("DROP SCHEMA paimon_fs.missing", "does not exist"),
-            (
-                "DROP TABLE paimon_fs.db1.t1 PURGE",
-                "only supports DROP TABLE",
-            ),
         ] {
             let ticket = ddl_ticket(&service, sql).await;
             // The stream is not Debug, so use err() instead of unwrap_err().

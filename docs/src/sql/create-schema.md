@@ -4,6 +4,7 @@
 
 ```text
 CREATE SCHEMA [ IF NOT EXISTS ] [ catalog. ]schema_name
+    [ WITH (LOCATION = 'path') ]
 ```
 
 ## Description
@@ -14,10 +15,17 @@ you specify `IF NOT EXISTS`.
 
 ## Supported Catalogs
 
+- [HMS](../catalogs/hms.md) — Accepts an optional `LOCATION`. When omitted, the metastore assigns the database location using its warehouse configuration.
+- [Glue](../catalogs/glue.md) — Accepts an optional `LOCATION`. When omitted, the database is created without a location.
 - [Iceberg Hadoop](../catalogs/iceberg-hadoop.md)
 - [Paimon FileSystem](../catalogs/paimon-filesystem.md)
 
 ## Examples
+
+```sql
+CREATE SCHEMA hms_prod.web WITH (LOCATION = '/hive/data/web');
+CREATE SCHEMA glue_prod.web WITH (LOCATION = 's3://my-bucket/web');
+```
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS paimon_local.sales;

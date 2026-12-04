@@ -36,6 +36,7 @@ nav = [
       { "DESCRIBE" = "sql/describe.md" },
       { "DROP SCHEMA" = "sql/drop-schema.md" },
       { "DROP TABLE" = "sql/drop-table.md" },
+      { "DROP VIEW" = "sql/drop-view.md" },
       { "INSERT" = "sql/insert.md" },
       { "SHOW CATALOGS" = "sql/show-catalogs.md" },
       { "SHOW CREATE TABLE" = "sql/show-create-table.md" },
