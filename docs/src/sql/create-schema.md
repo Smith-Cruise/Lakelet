@@ -23,7 +23,7 @@ you specify `IF NOT EXISTS`.
 ## Examples
 
 ```sql
-CREATE SCHEMA hms_prod.web WITH (LOCATION = '/hive/data/web');
+CREATE SCHEMA hms_prod.web WITH (LOCATION = 'hdfs://namenode:8080/hive/data/web');
 CREATE SCHEMA glue_prod.web WITH (LOCATION = 's3://my-bucket/web');
 ```
 
