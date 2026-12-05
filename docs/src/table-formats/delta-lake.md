@@ -22,6 +22,9 @@ The same as `delta-rs`.
 | `SELECT` | |
 | [`DESCRIBE`](../sql/describe.md) | |
 | [`SHOW CREATE TABLE`](../sql/show-create-table.md) | |
+| [`CREATE SCHEMA`](../sql/create-schema.md) | |
+| [`DROP SCHEMA`](../sql/drop-schema.md) | |
+| [`DROP TABLE`](../sql/drop-table.md) | |
 | [`INSERT INTO`](../sql/insert.md) | Appends rows to an existing table. |
 | [`INSERT OVERWRITE`](../sql/insert.md) | Replaces all rows in an existing table. |
 

@@ -16,6 +16,8 @@ qualified name.
 
 ## Supported Catalogs
 
+- [HMS](../catalogs/hms.md) — Dropping a managed table deletes its data, while dropping an external table preserves its files.
+- [Glue](../catalogs/glue.md) — Dropping a managed table deletes its data, while dropping an external table preserves its files.
 - [Iceberg Hadoop](../catalogs/iceberg-hadoop.md) — Dropping a table deletes its warehouse directory, including its data and metadata.
 - [Paimon FileSystem](../catalogs/paimon-filesystem.md) — Dropping a table deletes its warehouse directory, including its data and metadata.
 

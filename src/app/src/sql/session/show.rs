@@ -154,12 +154,31 @@ impl ExtendedSessionContext {
                 catalog_name
             )));
         };
-        let table_names = catalog.list_table_names(&schema_name).await?;
-        self.build_show_names_dataframe(
-            "table_name",
-            table_names,
-            Self::show_like_filter(show_options),
+        let tables = catalog.list_tables(&schema_name).await?;
+        let mut table_names = Vec::with_capacity(tables.len());
+        let mut table_types = Vec::with_capacity(tables.len());
+        for table in tables {
+            table_names.push(table.table_name);
+            table_types.push(table.table_type.as_str());
+        }
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("table_name", DataType::Utf8, false),
+            Field::new("table_type", DataType::Utf8, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(table_names)),
+                Arc::new(StringArray::from(table_types)),
+            ],
         )
+        .map_err(|error| DataFusionError::External(Box::new(error)))?;
+        let mut dataframe = self.session_context.read_batch(batch)?;
+        if let Some(ShowStatementFilter::Like(pattern)) = Self::show_like_filter(show_options) {
+            dataframe = dataframe.filter(col("table_name").like(lit(pattern)))?;
+        }
+        dataframe.sort(vec![col("table_name").sort(true, false)])
     }
 
     fn resolve_show_scope(
@@ -442,9 +461,12 @@ mod tests {
             .await?
             .collect()
             .await?;
+        assert_eq!(batches[0].schema().field(0).name(), "table_name");
+        assert_eq!(batches[0].schema().field(1).name(), "table_type");
         let output = pretty_format_batches(&batches)?.to_string();
 
         assert_contains!(output.as_str(), "variables");
+        assert_contains!(output.as_str(), "BASE TABLE");
         assert!(!output.contains("catalogs"));
         assert!(!output.contains("schemas"));
         assert!(!output.contains("tables"));

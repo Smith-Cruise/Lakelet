@@ -6,3 +6,4 @@ pub mod hdfs_storage;
 pub mod oss_storage;
 pub mod s3_storage;
 pub mod storage;
+pub mod storage_utils;

@@ -9,9 +9,9 @@ SHOW TABLES [ FROM [ catalog. ]schema ] [ LIKE 'pattern' ]
 ## Description
 
 List tables in the current schema. Use `FROM schema` to select a schema in
-the current catalog, or `FROM catalog.schema` to name both. The result has
-one column, `table_name`, sorted by name. `LIKE` filters table names within
-the selected schema.
+the current catalog, or `FROM catalog.schema` to name both. The result
+contains `table_name` and `table_type`, sorted by name. Table names are
+filtered by `LIKE` predicates.
 
 ## Examples
 

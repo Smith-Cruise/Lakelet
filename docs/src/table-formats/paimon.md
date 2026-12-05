@@ -18,18 +18,17 @@ Same as `paimon-rust`.
 | `SELECT` | |
 | [`DESCRIBE`](../sql/describe.md) | |
 | [`SHOW CREATE TABLE`](../sql/show-create-table.md) | |
-| [`CREATE SCHEMA`](../sql/create-schema.md) | Paimon FileSystem catalog only. |
-| [`DROP SCHEMA`](../sql/drop-schema.md) | Paimon FileSystem catalog only. |
-| [`CREATE TABLE`](../sql/create-table.md) | Paimon FileSystem catalog only. Supports `AS SELECT` and `LIKE`. |
-| [`DROP TABLE`](../sql/drop-table.md) | Paimon FileSystem catalog only. |
+| [`CREATE SCHEMA`](../sql/create-schema.md) | |
+| [`DROP SCHEMA`](../sql/drop-schema.md) | |
+| [`CREATE TABLE`](../sql/create-table.md) | Supports `AS SELECT` and `LIKE`. |
+| [`DROP TABLE`](../sql/drop-table.md) | |
 | [`INSERT INTO`](../sql/insert.md) | |
 | [`INSERT OVERWRITE`](../sql/insert.md) | Replaces only the partitions present in the input. For an unpartitioned table, it replaces all rows. |
-| [`CALL PROCEDURE`](../sql/call-procedure.md) | Paimon FileSystem catalog only. |
+| [`CALL PROCEDURE`](../sql/call-procedure.md) | |
 
 ## Supported Call Procedures
 
-Use `CALL paimon.<procedure>` on a table in a [Paimon FileSystem catalog](../catalogs/paimon-filesystem.md).
-Every procedure takes a named `table` argument. For example, to tag the latest snapshot:
+Each `CALL paimon.<procedure>` takes a named `table` argument. This example tags the latest snapshot.
 
 ```sql
 CALL paimon.create_tag(table => 'paimon_local.sales.orders', tag => 'daily_close');

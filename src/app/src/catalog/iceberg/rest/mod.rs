@@ -13,7 +13,7 @@ use iceberg_catalog_rest::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 
-use crate::catalog::LakeletCatalogProvider;
+use crate::catalog::{LakeletCatalogProvider, TableMeta, TableType};
 use crate::table_format::iceberg::iceberg_file_io::IcebergStorageFactory;
 use lakelet_storage::storage::Storage;
 
@@ -109,7 +109,7 @@ impl LakeletCatalogProvider for IcebergRestCatalog {
         Ok(names)
     }
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>> {
         Ok(self
             .get_inner_catalog()
             .await?
@@ -117,7 +117,10 @@ impl LakeletCatalogProvider for IcebergRestCatalog {
             .await
             .map_err(to_datafusion_error)?
             .into_iter()
-            .map(|table| table.name)
+            .map(|table| TableMeta {
+                table_name: table.name,
+                table_type: TableType::BaseTable,
+            })
             .collect())
     }
 
