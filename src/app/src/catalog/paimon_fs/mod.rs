@@ -606,12 +606,13 @@ mod tests {
 
         let definition = query_rows(&session, "SHOW CREATE TABLE orders").await;
         assert_eq!(definition.len(), 1);
-        assert!(
-            definition[0][0]
-                .as_ref()
-                .unwrap()
-                .ends_with("\nWITH (\n  'bucket' = '2'\n)")
-        );
+        let ddl = definition[0][0].as_deref().unwrap();
+        assert!(ddl.contains("  `id` BIGINT,\n  `dt` STRING,"));
+        assert!(ddl.contains("\n  PRIMARY KEY (`id`, `dt`)\n)\nPARTITIONED BY (`dt`)\n"));
+        assert!(ddl.ends_with(&format!(
+            "USING PAIMON\nLOCATION '{}'\nWITH (\n  'bucket' = '2'\n)",
+            table.location()
+        )));
 
         // INSERT goes through the Lakelet wrapper, which must forward to
         // paimon-datafusion's sink; the result is a single row count.
