@@ -1,4 +1,4 @@
-use crate::catalog::LakeletCatalogProvider;
+use crate::catalog::{LakeletCatalogProvider, TableMeta, TableType};
 use crate::context::LakeletContext;
 use async_trait::async_trait;
 use datafusion::arrow::array::{RecordBatch, StringBuilder};
@@ -42,14 +42,17 @@ impl LakeletCatalogProvider for InternalCatalog {
         Ok(vec![INFORMATION_SCHEMA.to_string()])
     }
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>> {
         if schema_name != INFORMATION_SCHEMA {
             return Err(DataFusionError::Plan(format!(
                 "schema {} not exist",
                 schema_name
             )));
         }
-        Ok(vec![INFORMATION_SCHEMA_SHOW_VARIABLES.to_string()])
+        Ok(vec![TableMeta {
+            table_name: INFORMATION_SCHEMA_SHOW_VARIABLES.to_string(),
+            table_type: TableType::BaseTable,
+        }])
     }
 
     async fn schema_exist(&self, schema_name: &str) -> Result<bool> {

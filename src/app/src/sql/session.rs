@@ -111,13 +111,27 @@ impl ExtendedSessionContext {
                 Statement::CreateTable(create) => {
                     return self.handle_create_table_stmt(create).await;
                 }
-                Statement::CreateSchema { schema_name, .. } => {
-                    return self.handle_create_schema_stmt(schema_name, stmt).await;
+                Statement::CreateSchema {
+                    schema_name,
+                    if_not_exists,
+                    with,
+                    ..
+                } => {
+                    return self
+                        .handle_create_schema_stmt(schema_name, with.as_deref(), *if_not_exists)
+                        .await;
                 }
                 Statement::Drop {
-                    object_type, names, ..
-                } if matches!(object_type, ObjectType::Table | ObjectType::Schema) => {
-                    return self.handle_drop_stmt(object_type, names, stmt).await;
+                    object_type:
+                        object_type @ (ObjectType::Table | ObjectType::View | ObjectType::Schema),
+                    names,
+                    if_exists,
+                    cascade,
+                    ..
+                } => {
+                    return self
+                        .handle_drop_stmt(object_type, names, *if_exists, *cascade)
+                        .await;
                 }
                 Statement::ShowVariables { filter, .. } => {
                     return self.handle_show_variables(filter).await;

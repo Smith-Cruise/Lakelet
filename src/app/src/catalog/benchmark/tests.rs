@@ -308,10 +308,10 @@ async fn catalog_metadata_and_partition_policy() {
         for name in ["tiny", "sf0", "sf2", "sf01", "SF1"] {
             assert!(!catalog.schema_exist(name).await.unwrap());
             assert!(catalog.schema(name).await.unwrap().is_none());
-            assert!(catalog.list_table_names(name).await.is_err());
+            assert!(catalog.list_tables(name).await.is_err());
         }
         for (name, _) in SCALES {
-            assert_eq!(catalog.list_table_names(name).await.unwrap().len(), count);
+            assert_eq!(catalog.list_tables(name).await.unwrap().len(), count);
             let schema = catalog.schema(name).await.unwrap().unwrap();
             assert!(schema.table("dbgen_version").await.unwrap().is_none());
             let ctx =

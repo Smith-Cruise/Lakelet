@@ -168,7 +168,7 @@ DROP TABLE orders;
 -- QUERY
 SHOW TABLES;
 -- EXPECTED
-table_name
+table_name,table_type
 
 -- QUERY
 DROP SCHEMA lakelet_write_db;

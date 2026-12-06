@@ -8,8 +8,8 @@ use datafusion::common::{
 use datafusion::dataframe::DataFrame;
 use datafusion::logical_expr::sqlparser::ast::helpers::attached_token::AttachedToken;
 use datafusion::logical_expr::sqlparser::ast::{
-    CreateTable, CreateTableLikeKind, HiveIOFormat, Ident, Insert, ObjectName, ObjectType,
-    SchemaName, Statement, TableObject,
+    CreateTable, CreateTableLikeKind, Expr, HiveIOFormat, Ident, Insert, ObjectName, ObjectType,
+    SchemaName, SqlOption, Statement, TableObject, Value,
 };
 use datafusion::logical_expr::{LogicalPlan, LogicalPlanBuilder};
 use datafusion::sql::planner::{IdentNormalizer, object_name_to_table_reference};
@@ -186,18 +186,21 @@ impl ExtendedSessionContext {
     pub(super) async fn handle_create_schema_stmt(
         &self,
         schema_name: &SchemaName,
-        stmt: &Statement,
+        with: Option<&[SqlOption]>,
+        if_not_exists: bool,
     ) -> Result<DataFrame> {
-        let name = match schema_name {
-            SchemaName::Simple(name) | SchemaName::NamedAuthorization(name, _) => name.clone(),
-            SchemaName::UnnamedAuthorization(ident) => ObjectName::from(vec![ident.clone()]),
+        let SchemaName::Simple(name) = schema_name else {
+            return not_impl_err!("CREATE SCHEMA does not support AUTHORIZATION");
         };
-        let (catalog, name) = self.resolve_ddl_schema_name(&name)?;
+        let schema_location = get_schema_location(with)?;
+        let (catalog, name) = self.resolve_ddl_schema_name(name)?;
         let provider = self
             .catalog_provider_list
             .get_catalog(&catalog)
             .ok_or_else(|| plan_datafusion_err!("unknown catalog {catalog}"))?;
-        provider.create_schema(&name, stmt).await?;
+        provider
+            .create_schema(&name, schema_location, if_not_exists)
+            .await?;
         self.session_context
             .execute_logical_plan(LogicalPlanBuilder::empty(false).build()?)
             .await
@@ -233,19 +236,24 @@ impl ExtendedSessionContext {
         &self,
         object_type: &ObjectType,
         names: &[ObjectName],
-        stmt: &Statement,
+        if_exists: bool,
+        cascade: bool,
     ) -> Result<DataFrame> {
         let [name] = names else {
             return not_impl_err!("DROP {object_type} requires exactly one object name");
         };
         match object_type {
-            ObjectType::Table => {
+            ObjectType::Table | ObjectType::View => {
                 let name = self.resolve_ddl_table_name(name)?;
                 let provider = self
                     .catalog_provider_list
                     .get_catalog(&name.catalog)
                     .ok_or_else(|| plan_datafusion_err!("unknown catalog {}", name.catalog))?;
-                provider.drop_table(&name, stmt).await?;
+                if *object_type == ObjectType::View {
+                    provider.drop_view(&name, if_exists).await?;
+                } else {
+                    provider.drop_table(&name, if_exists).await?;
+                }
             }
             ObjectType::Schema => {
                 let (catalog, name) = self.resolve_ddl_schema_name(name)?;
@@ -253,7 +261,7 @@ impl ExtendedSessionContext {
                     .catalog_provider_list
                     .get_catalog(&catalog)
                     .ok_or_else(|| plan_datafusion_err!("unknown catalog {catalog}"))?;
-                provider.drop_schema(&name, stmt).await?;
+                provider.drop_schema(&name, if_exists, cascade).await?;
             }
             _ => return not_impl_err!("DROP {object_type} is not supported"),
         }
@@ -261,6 +269,25 @@ impl ExtendedSessionContext {
             .execute_logical_plan(LogicalPlanBuilder::empty(false).build()?)
             .await
     }
+}
+
+fn get_schema_location(with: Option<&[SqlOption]>) -> Result<Option<&str>> {
+    let Some(with) = with else {
+        return Ok(None);
+    };
+    let [SqlOption::KeyValue { key, value }] = with else {
+        return plan_err!("CREATE SCHEMA accepts only WITH (LOCATION = 'path')");
+    };
+    if !key.value.eq_ignore_ascii_case("location") {
+        return plan_err!("Unknown schema property: {key}");
+    }
+    if let Expr::Value(value) = value
+        && let Value::SingleQuotedString(location) = &value.value
+        && !location.trim().is_empty()
+    {
+        return Ok(Some(location));
+    }
+    plan_err!("Schema LOCATION requires a nonempty string literal")
 }
 
 /// Copy the portable column schema, excluding source IDs, comments and other metadata.
@@ -358,8 +385,18 @@ mod tests {
             Ok(vec!["db".into()])
         }
 
-        async fn list_table_names(&self, _: &str) -> Result<Vec<String>> {
-            Ok(self.tables.lock().unwrap().keys().cloned().collect())
+        async fn list_tables(&self, _: &str) -> Result<Vec<crate::catalog::TableMeta>> {
+            Ok(self
+                .tables
+                .lock()
+                .unwrap()
+                .keys()
+                .cloned()
+                .map(|table_name| crate::catalog::TableMeta {
+                    table_name,
+                    table_type: crate::catalog::TableType::BaseTable,
+                })
+                .collect())
         }
 
         async fn schema_exist(&self, _: &str) -> Result<bool> {
@@ -504,9 +541,10 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum DdlCall {
         Table(ResolvedTableReference, Box<CreateTable>),
-        Schema(SchemaReference, Box<Statement>),
-        DropTable(ResolvedTableReference, Box<Statement>),
-        DropSchema(SchemaReference, Box<Statement>),
+        Schema(SchemaReference, Option<String>, bool),
+        DropTable(ResolvedTableReference, bool),
+        DropView(ResolvedTableReference, bool),
+        DropSchema(SchemaReference, bool, bool),
     }
 
     #[derive(Default)]
@@ -531,7 +569,7 @@ mod tests {
             Ok(vec!["sales".into()])
         }
 
-        async fn list_table_names(&self, _: &str) -> Result<Vec<String>> {
+        async fn list_tables(&self, _: &str) -> Result<Vec<crate::catalog::TableMeta>> {
             panic!("DDL routing must not list tables");
         }
 
@@ -552,27 +590,46 @@ mod tests {
             not_impl_err!("recorded CREATE TABLE")
         }
 
-        async fn create_schema(&self, name: &SchemaReference, stmt: &Statement) -> Result<()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(DdlCall::Schema(name.clone(), Box::new(stmt.clone())));
+        async fn create_schema(
+            &self,
+            name: &SchemaReference,
+            schema_location: Option<&str>,
+            if_not_exists: bool,
+        ) -> Result<()> {
+            self.calls.lock().unwrap().push(DdlCall::Schema(
+                name.clone(),
+                schema_location.map(str::to_owned),
+                if_not_exists,
+            ));
             not_impl_err!("recorded CREATE SCHEMA")
         }
 
-        async fn drop_table(&self, name: &ResolvedTableReference, stmt: &Statement) -> Result<()> {
+        async fn drop_table(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
             self.calls
                 .lock()
                 .unwrap()
-                .push(DdlCall::DropTable(name.clone(), Box::new(stmt.clone())));
+                .push(DdlCall::DropTable(name.clone(), if_exists));
             not_impl_err!("recorded DROP TABLE")
         }
 
-        async fn drop_schema(&self, name: &SchemaReference, stmt: &Statement) -> Result<()> {
+        async fn drop_view(&self, name: &ResolvedTableReference, if_exists: bool) -> Result<()> {
             self.calls
                 .lock()
                 .unwrap()
-                .push(DdlCall::DropSchema(name.clone(), Box::new(stmt.clone())));
+                .push(DdlCall::DropView(name.clone(), if_exists));
+            not_impl_err!("recorded DROP VIEW")
+        }
+
+        async fn drop_schema(
+            &self,
+            name: &SchemaReference,
+            if_exists: bool,
+            cascade: bool,
+        ) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(DdlCall::DropSchema(name.clone(), if_exists, cascade));
             not_impl_err!("recorded DROP SCHEMA")
         }
     }
@@ -662,33 +719,29 @@ mod tests {
                 "New.Schema",
                 None,
             ),
-            (
-                "CREATE SCHEMA test AUTHORIZATION owner",
-                "local_paimon",
-                "test",
-                None,
-            ),
-            (
-                "CREATE SCHEMA AUTHORIZATION owner",
-                "local_paimon",
-                "owner",
-                None,
-            ),
             ("DROP TABLE Orders", "local_paimon", "sales", Some("orders")),
             ("DROP TABLE db.orders", "local_paimon", "db", Some("orders")),
             (
-                "DROP TABLE IF EXISTS `Other.Catalog`.`Db.Name`.`Table.Name` CASCADE",
+                "DROP TABLE IF EXISTS `Other.Catalog`.`Db.Name`.`Table.Name`",
                 "Other.Catalog",
                 "Db.Name",
                 Some("Table.Name"),
             ),
             (
-                "DROP TABLE IF EXISTS orders PURGE",
+                "DROP VIEW IF EXISTS `Other.Catalog`.`Db.Name`.`View.Name`",
+                "Other.Catalog",
+                "Db.Name",
+                Some("View.Name"),
+            ),
+            (
+                "DROP VIEW Summary",
                 "local_paimon",
                 "sales",
-                Some("orders"),
+                Some("summary"),
             ),
             ("DROP SCHEMA Test", "local_paimon", "test", None),
+            ("DROP SCHEMA Test CASCADE", "local_paimon", "test", None),
+            ("DROP SCHEMA IF EXISTS Test", "local_paimon", "test", None),
             (
                 "DROP SCHEMA IF EXISTS local_paimon.test CASCADE",
                 "local_paimon",
@@ -714,30 +767,38 @@ mod tests {
                     },
                     Box::new(stmt),
                 ),
-                (stmt @ Statement::CreateSchema { .. }, None) => DdlCall::Schema(
+                (Statement::CreateSchema { if_not_exists, .. }, None) => DdlCall::Schema(
                     SchemaReference::Full {
                         catalog: catalog.into(),
                         schema: schema.into(),
                     },
-                    Box::new(stmt),
+                    None,
+                    if_not_exists,
                 ),
                 (
-                    stmt @ Statement::Drop {
-                        object_type: ObjectType::Table,
+                    Statement::Drop {
+                        object_type,
+                        if_exists,
                         ..
                     },
                     Some(table),
-                ) => DdlCall::DropTable(
-                    ResolvedTableReference {
+                ) => {
+                    let name = ResolvedTableReference {
                         catalog: catalog.into(),
                         schema: schema.into(),
                         table: table.into(),
-                    },
-                    Box::new(stmt),
-                ),
+                    };
+                    match object_type {
+                        ObjectType::Table => DdlCall::DropTable(name, if_exists),
+                        ObjectType::View => DdlCall::DropView(name, if_exists),
+                        _ => panic!("unexpected DROP {object_type}"),
+                    }
+                }
                 (
-                    stmt @ Statement::Drop {
+                    Statement::Drop {
                         object_type: ObjectType::Schema,
+                        if_exists,
+                        cascade,
                         ..
                     },
                     None,
@@ -746,7 +807,8 @@ mod tests {
                         catalog: catalog.into(),
                         schema: schema.into(),
                     },
-                    Box::new(stmt),
+                    if_exists,
+                    cascade,
                 ),
                 _ => panic!("unexpected test statement"),
             };
@@ -763,6 +825,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn schema_location() -> Result<()> {
+        let (session, local, _) = recording_session();
+        session.sql("USE local_paimon.sales").await?;
+        for options in [
+            "location = 1",
+            "owner = 'me'",
+            "location = ''",
+            "location = 'a', LOCATION = 'b'",
+        ] {
+            let sql = format!("CREATE SCHEMA web WITH ({options})");
+            let error = session.sql(&sql).await.expect_err("invalid WITH property");
+            assert!(matches!(error, DataFusionError::Plan(_)), "{sql}: {error}");
+        }
+        assert!(local.calls.lock().unwrap().is_empty());
+        let sql = "CREATE SCHEMA IF NOT EXISTS web DEFAULT COLLATE 'und:ci' \
+                   WITH (LoCaTiOn = '/hive/data/Web') OPTIONS (key = 'value') CLONE source";
+        assert_not_implemented(&session, sql).await?;
+        assert_eq!(
+            *local.calls.lock().unwrap(),
+            vec![DdlCall::Schema(
+                SchemaReference::Full {
+                    catalog: "local_paimon".into(),
+                    schema: "web".into()
+                },
+                Some("/hive/data/Web".into()),
+                true
+            )]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_ddl_respects_identifier_normalization_setting() -> Result<()> {
         let (session, local, _) = recording_session();
         session.sql("USE local_paimon.sales").await?;
@@ -775,11 +869,15 @@ mod tests {
         assert_not_implemented(&session, "DROP SCHEMA Sales").await?;
         let calls = local.calls.lock().unwrap();
         assert!(matches!(&calls[0], DdlCall::Table(name, _) if name.table.as_ref() == "Orders"));
-        assert!(matches!(&calls[1], DdlCall::Schema(name, _) if name.schema_name() == "Sales"));
+        assert!(
+            matches!(&calls[1], DdlCall::Schema(name, None, false) if name.schema_name() == "Sales")
+        );
         assert!(
             matches!(&calls[2], DdlCall::DropTable(name, _) if name.table.as_ref() == "Orders")
         );
-        assert!(matches!(&calls[3], DdlCall::DropSchema(name, _) if name.schema_name() == "Sales"));
+        assert!(
+            matches!(&calls[3], DdlCall::DropSchema(name, false, false) if name.schema_name() == "Sales")
+        );
         Ok(())
     }
 
@@ -793,6 +891,7 @@ mod tests {
             "CREATE TABLE a.b.c.d (id INT)",
             "CREATE SCHEMA a.b.c",
             "DROP TABLE IF EXISTS missing.sales.t",
+            "DROP VIEW IF EXISTS missing.sales.v",
             "DROP SCHEMA IF EXISTS missing.test",
             "DROP TABLE a.b.c.d",
             "DROP SCHEMA a.b.c",
@@ -803,8 +902,13 @@ mod tests {
                 .expect_err("invalid destination must fail");
             assert!(matches!(error, DataFusionError::Plan(_)), "{sql}: {error}");
         }
-        // Preserve the single-object boundary without invoking any provider.
-        for sql in ["DROP TABLE t1, t2", "DROP SCHEMA s1, s2"] {
+        for sql in [
+            "CREATE SCHEMA test AUTHORIZATION owner",
+            "CREATE SCHEMA AUTHORIZATION owner",
+            "DROP TABLE t1, t2",
+            "DROP VIEW v1, v2",
+            "DROP SCHEMA s1, s2",
+        ] {
             assert_not_implemented(&session, sql).await?;
         }
         assert!(local.calls.lock().unwrap().is_empty());

@@ -4,7 +4,7 @@ mod tpch;
 #[cfg(test)]
 mod tests;
 
-use crate::catalog::LakeletCatalogProvider;
+use crate::catalog::{LakeletCatalogProvider, TableMeta, TableType as CatalogTableType};
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::RecordBatch;
@@ -99,7 +99,7 @@ impl LakeletCatalogProvider for BenchmarkCatalog {
         Ok(SCALES.iter().map(|(name, _)| (*name).to_string()).collect())
     }
 
-    async fn list_table_names(&self, schema_name: &str) -> Result<Vec<String>> {
+    async fn list_tables(&self, schema_name: &str) -> Result<Vec<TableMeta>> {
         if scale_factor(schema_name).is_none() {
             return plan_err!("schema {schema_name} does not exist");
         }
@@ -107,7 +107,10 @@ impl LakeletCatalogProvider for BenchmarkCatalog {
             .kind
             .tables()
             .iter()
-            .map(|table| table.name.to_string())
+            .map(|table| TableMeta {
+                table_name: table.name.to_string(),
+                table_type: CatalogTableType::BaseTable,
+            })
             .collect())
     }
 

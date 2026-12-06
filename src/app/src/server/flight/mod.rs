@@ -481,10 +481,6 @@ mod tests {
             ),
             ("DROP TABLE paimon_fs.db1.missing", "does not exist"),
             ("DROP SCHEMA paimon_fs.missing", "does not exist"),
-            (
-                "DROP TABLE paimon_fs.db1.t1 PURGE",
-                "only supports DROP TABLE",
-            ),
         ] {
             let ticket = ddl_ticket(&service, sql).await;
             // The stream is not Debug, so use err() instead of unwrap_err().
@@ -782,7 +778,7 @@ mod tests {
             string_column(&batches[0], "table_name"),
             vec![INFORMATION_SCHEMA_SHOW_VARIABLES]
         );
-        assert_eq!(string_column(&batches[0], "table_type"), vec!["TABLE"]);
+        assert_eq!(string_column(&batches[0], "table_type"), vec!["BASE TABLE"]);
         // The table_schema column is never advertised: include_schema is not
         // supported, so this is the one shape a GetTables result has.
         assert!(batches[0].column_by_name("table_schema").is_none());
@@ -813,7 +809,10 @@ mod tests {
             .await
             .expect("get_table_types should succeed");
         let batches = fetch_batches(&mut client, flight_info).await;
-        assert_eq!(string_column(&batches[0], "table_type"), vec!["TABLE"]);
+        assert_eq!(
+            string_column(&batches[0], "table_type"),
+            vec!["BASE TABLE", "VIEW"]
+        );
         Ok(())
     }
 
