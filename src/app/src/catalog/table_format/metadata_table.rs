@@ -12,6 +12,7 @@ pub enum MetadataTableType {
     Schemas,                   // Paimon only
     Tags,                      // Paimon only
     Branches,                  // Paimon only
+    PaimonFileKeyRanges,       // Paimon only
     PaimonTableIndexes,        // Paimon only
     PaimonPhysicalFilesSize,   // Paimon only
     PaimonReferencedFilesSize, // Paimon only
@@ -35,6 +36,7 @@ impl TryFrom<&str> for MetadataTableType {
             "schemas" => Ok(MetadataTableType::Schemas),
             "tags" => Ok(MetadataTableType::Tags),
             "branches" => Ok(MetadataTableType::Branches),
+            "file_key_ranges" => Ok(MetadataTableType::PaimonFileKeyRanges),
             "table_indexes" => Ok(MetadataTableType::PaimonTableIndexes),
             "physical_files_size" => Ok(MetadataTableType::PaimonPhysicalFilesSize),
             "referenced_files_size" => Ok(MetadataTableType::PaimonReferencedFilesSize),
@@ -111,6 +113,7 @@ mod tests {
             ("schemas", MetadataTableType::Schemas),
             ("tags", MetadataTableType::Tags),
             ("branches", MetadataTableType::Branches),
+            ("file_key_ranges", MetadataTableType::PaimonFileKeyRanges),
             ("table_indexes", MetadataTableType::PaimonTableIndexes),
             (
                 "physical_files_size",

@@ -101,6 +101,28 @@ SELECT * FROM `table_name$data_files`;
 | `first_row_id` | First row ID assigned to the file |
 | `write_cols` | Columns the file was written with |
 
+**file_key_ranges**
+
+Returns the key range of each data file in the latest snapshot.
+
+```sql
+SELECT * FROM `table_name$file_key_ranges`;
+```
+
+| Column | Description |
+| --- | --- |
+| `partition` | Partition values for the file |
+| `bucket` | Bucket the file belongs to |
+| `file_path` | Path of the data file |
+| `file_format` | Format of the file, such as `parquet` |
+| `schema_id` | ID of the schema the file was written with |
+| `level` | LSM tree level of the file |
+| `record_count` | Number of records in the file |
+| `file_size_in_bytes` | Size of the file in bytes |
+| `min_key` | Minimum key recorded for the file, or null if unavailable |
+| `max_key` | Maximum key recorded for the file, or null if unavailable |
+| `first_row_id` | First row ID assigned to the file, or null if unassigned |
+
 **partitions**
 
 Returns one row for each partition:
