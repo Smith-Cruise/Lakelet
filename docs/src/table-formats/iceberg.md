@@ -24,6 +24,8 @@ The same as `iceberg-rust`.
 | [`CREATE SCHEMA`](../sql/create-schema.md) | |
 | [`DROP SCHEMA`](../sql/drop-schema.md) | |
 | [`CREATE TABLE`](../sql/create-table.md) | Creates unpartitioned tables. |
+| [`CREATE TABLE LIKE`](../sql/create-table-like.md) | Creates unpartitioned tables. |
+| [`CREATE TABLE AS SELECT`](../sql/create-table-as-select.md) | Creates unpartitioned tables. |
 | [`DROP TABLE`](../sql/drop-table.md) | |
 | [`INSERT INTO`](../sql/insert.md) | Appends rows to an existing table. |
 | [`DESCRIBE`](../sql/describe.md) | |

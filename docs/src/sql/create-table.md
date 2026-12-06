@@ -10,17 +10,6 @@ CREATE TABLE [ IF NOT EXISTS ] table_name (
 [ PARTITIONED BY (column_name [, column_name ...]) ]
 [ USING table_format ]
 [ WITH ('key' = 'value' [, 'key' = 'value' ...]) ]
-
-CREATE TABLE [ IF NOT EXISTS ] table_name
-[ PARTITIONED BY (column_name [, column_name ...]) ]
-[ USING table_format ]
-[ WITH ('key' = 'value' [, 'key' = 'value' ...]) ]
-AS query
-
-CREATE TABLE [ IF NOT EXISTS ] table_name LIKE source_table
-[ PARTITIONED BY (column_name [, column_name ...]) ]
-[ USING table_format ]
-[ WITH ('key' = 'value' [, 'key' = 'value' ...]) ]
 ```
 
 Each column definition names a column and its type.
@@ -45,10 +34,8 @@ as a table constraint for one or more columns. A table can have one primary
 key. Its columns are non-nullable and cannot be declared `NULL`. In
 `PARTITIONED BY`, list column names from the table definition.
 
-`AS query` derives the columns from the query and writes its results into
-the new table. `LIKE source_table` creates an empty table with the source
-column names, types and nullability. Specify any partitioning and table
-options for the new table separately.
+To create the same table from another table's schema, use [CREATE TABLE LIKE](create-table-like.md).
+To create a table from a query, use [CREATE TABLE AS SELECT](create-table-as-select.md).
 
 ## Supported Catalogs
 
@@ -67,16 +54,6 @@ CREATE TABLE sales.orders (
     PRIMARY KEY (id, order_day)
 )
 PARTITIONED BY (order_day);
-```
-
-Use `AS SELECT` to populate a table of order IDs and `LIKE` to make an empty
-copy with the same columns.
-
-```sql
-CREATE TABLE sales.order_ids AS
-SELECT id FROM sales.orders;
-
-CREATE TABLE sales.order_ids_copy LIKE sales.order_ids;
 ```
 
 ## Table Format Options

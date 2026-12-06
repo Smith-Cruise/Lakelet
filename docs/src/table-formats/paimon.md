@@ -20,7 +20,9 @@ Same as `paimon-rust`.
 | [`SHOW CREATE TABLE`](../sql/show-create-table.md) | |
 | [`CREATE SCHEMA`](../sql/create-schema.md) | |
 | [`DROP SCHEMA`](../sql/drop-schema.md) | |
-| [`CREATE TABLE`](../sql/create-table.md) | Supports `AS SELECT` and `LIKE`. |
+| [`CREATE TABLE`](../sql/create-table.md) | |
+| [`CREATE TABLE LIKE`](../sql/create-table-like.md) | |
+| [`CREATE TABLE AS SELECT`](../sql/create-table-as-select.md) | |
 | [`DROP TABLE`](../sql/drop-table.md) | |
 | [`INSERT INTO`](../sql/insert.md) | |
 | [`INSERT OVERWRITE`](../sql/insert.md) | Replaces only the partitions present in the input. For an unpartitioned table, it replaces all rows. |
