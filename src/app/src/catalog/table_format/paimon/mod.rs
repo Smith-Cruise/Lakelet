@@ -31,7 +31,7 @@ impl PaimonTableProviderFactory {
             .map_err(to_datafusion_error)?
             .ok_or_else(|| {
                 DataFusionError::External(
-                    format!("Paimon schema not found at {table_location}").into(),
+                    format!("Paimon schema file not found at {table_location}").into(),
                 )
             })?;
         let inner_table = Table::new(

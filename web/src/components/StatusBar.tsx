@@ -55,7 +55,7 @@ function Outcome() {
   }
   return (
     <>
-      <Cell>{run.result.rowCount.toLocaleString()} rows</Cell>
+      {run.result.columns.length > 0 && <Cell>{run.result.rowCount.toLocaleString()} rows</Cell>}
       <Cell>{Math.round(run.result.elapsedMs)} ms</Cell>
     </>
   );

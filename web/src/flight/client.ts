@@ -11,7 +11,7 @@
  */
 
 import { connect, type FlightClient } from "@sparrowflight/js";
-import type { RecordBatch, Table } from "apache-arrow";
+import type { RecordBatch, Schema, Table } from "apache-arrow";
 import { describeColumn, type ColumnMeta } from "../lib/values";
 import { qualifiedName } from "../lib/sql";
 import {
@@ -30,6 +30,7 @@ export interface Scope {
 }
 
 export interface QueryOutcome {
+  schema: Schema;
   batches: RecordBatch[];
   rowCount: number;
   elapsedMs: number;
@@ -180,6 +181,7 @@ export async function runQuery(
   }
 
   return {
+    schema: await stream.schema,
     batches,
     rowCount: Math.min(rowCount, ROW_LIMIT),
     elapsedMs: performance.now() - startedAt,

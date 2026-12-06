@@ -1,12 +1,20 @@
-import { CircleAlert, Download, LoaderCircle, Waves } from "lucide-react";
+import { CircleAlert, CircleCheck, Download, LoaderCircle, Waves } from "lucide-react";
 import { TableView } from "./TableView";
 import { downloadCsv } from "../lib/csv";
 import { useApp } from "../store";
 import { ROW_LIMIT } from "../flight/client";
 
+const panelMessages = {
+  idle: "Ready when you are",
+  running: "Running…",
+  done: "Statement executed successfully",
+};
+
 export function ResultPanel() {
   const run = useApp((state) => state.run);
   const result = run.result;
+  const showTable = run.status === "done" && result && result.columns.length > 0;
+  const PanelIcon = run.status === "done" ? CircleCheck : Waves;
 
   return (
     <section className="flex h-full min-h-0 flex-col">
@@ -16,7 +24,7 @@ export function ResultPanel() {
         </h2>
         <div className="flex-1" />
         <Status />
-        {run.status === "done" && result && result.columns.length > 0 ? (
+        {showTable ? (
           <button
             type="button"
             onClick={() => downloadCsv(result)}
@@ -34,16 +42,16 @@ export function ResultPanel() {
             <CircleAlert size={16} className="mt-px shrink-0" />
             <pre className="m-0 font-mono text-[12px] leading-relaxed whitespace-pre-wrap">{run.error}</pre>
           </div>
-        ) : result && result.columns.length > 0 ? (
+        ) : showTable ? (
           <TableView result={result} />
         ) : (
           <div className="flex h-full items-center justify-center bg-panel-alt">
             <div className="max-w-sm px-5 py-4 text-center">
-              <Waves size={36} strokeWidth={1.25} className="mx-auto mb-4 text-link" aria-hidden />
-              <p className="m-0 font-mono text-[15px] text-fg">
-                {run.status === "running" ? "Running…" : "Ready when you are"}
+              <PanelIcon size={36} strokeWidth={1.25} className="mx-auto mb-4 text-link" aria-hidden />
+              <p role="status" className="m-0 font-mono text-[15px] text-fg">
+                {panelMessages[run.status]}
               </p>
-              {run.status === "running" ? null : (
+              {run.status === "idle" && (
                 <p className="m-0 mt-2 text-[12px] leading-relaxed text-fg-muted">
                   <kbd className="border border-line bg-sub px-1.5 py-0.5 font-mono">⌘↵</kbd> runs the
                   statement at the cursor
@@ -72,12 +80,17 @@ function Status() {
     return null;
   }
 
-  const { rowCount, elapsedMs, truncated } = run.result;
+  const { columns, rowCount, elapsedMs, truncated } = run.result;
   return (
     <span className="flex items-center gap-2.5 font-mono text-[11px] text-fg-muted">
       <span className="flex items-center gap-2">
-        <span aria-hidden className="h-2 w-2 bg-accent" />
-        {rowCount.toLocaleString()} rows · {Math.round(elapsedMs)} ms
+        {columns.length > 0 && (
+          <>
+            <span aria-hidden className="h-2 w-2 bg-accent" />
+            <span>{rowCount.toLocaleString()} rows ·</span>
+          </>
+        )}
+        {Math.round(elapsedMs)} ms
       </span>
       {truncated ? (
         <span className="bg-warning-bg px-2 py-0.5 text-warning-fg">

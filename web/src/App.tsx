@@ -65,12 +65,7 @@ export function App() {
             setRun({
               status: "done",
               streamedRows: outcome.rowCount,
-              result: buildResultSet(
-                outcome.batches,
-                ROW_LIMIT,
-                outcome.elapsedMs,
-                outcome.truncated,
-              ),
+              result: buildResultSet(outcome, ROW_LIMIT),
             });
           } catch (error) {
             // The server already classifies failures (invalid SQL, unimplemented,

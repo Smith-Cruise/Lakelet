@@ -160,6 +160,7 @@ export function TableView({ result }: { result: ResultSet }) {
         theme={gridTheme}
         rowData={result.rows}
         columnDefs={columns}
+        overlayComponentParams={{ noRows: { overlayText: "No rows returned" } }}
         defaultColDef={{ resizable: true, sortable: true }}
         suppressCellFocus
       />
