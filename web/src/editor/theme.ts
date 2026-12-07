@@ -39,7 +39,7 @@ export const editorTheme = EditorView.theme({
     background: "var(--card)",
     border: "2px solid var(--border)",
     borderRadius: "0",
-    boxShadow: "3px 3px 0 var(--border)",
+    boxShadow: "4px 4px 0 var(--border)",
     padding: "4px",
     overflow: "hidden",
   },

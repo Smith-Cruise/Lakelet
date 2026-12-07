@@ -35,7 +35,7 @@ reading surfaces, 4px on action buttons and 6px on showcase frames.
   wordmark, Button labels, Tabs triggers and Alert titles. Use **Space Grotesk**
   for prose and navigation.
 - Use **JetBrains Mono** for SQL, shell commands, identifiers, results and CLI
-  captures. Serve the fonts from `docs/src/assets/fonts/` with their licenses.
+  captures. Serve the fonts from `docs/src/assets/fonts/` and `web/src/assets/fonts/` with their licenses.
 - Keep the three-cut lightning mark and the wordmark’s home link. The homepage
   illustration keeps its blue lake (`#4db8ff`). Its query window, labels and
   highlights follow the current theme.

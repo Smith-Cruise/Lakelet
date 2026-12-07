@@ -12,19 +12,19 @@
   font-family: "Archivo Black";
   font-weight: 400;
   font-display: swap;
-  src: url("../../docs/src/assets/fonts/archivo-black-latin.woff2") format("woff2");
+  src: url("./assets/fonts/archivo-black-latin.woff2") format("woff2");
 }
 @font-face {
   font-family: "Space Grotesk";
   font-weight: 300 700;
   font-display: swap;
-  src: url("../../docs/src/assets/fonts/space-grotesk-latin.woff2") format("woff2");
+  src: url("./assets/fonts/space-grotesk-latin.woff2") format("woff2");
 }
 @font-face {
   font-family: "JetBrains Mono";
   font-weight: 100 800;
   font-display: swap;
-  src: url("../../docs/src/assets/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  src: url("./assets/fonts/jetbrains-mono-latin.woff2") format("woff2");
 }
 
 :root {
