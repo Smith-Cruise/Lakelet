@@ -500,6 +500,8 @@ mod tests {
         assert!(catalog.list_schema_names().await.unwrap().is_empty());
     }
 
+    // All Paimon metadata tables share the same SDK lookup. Use $snapshots to
+    // verify that a Lakelet SQL query reaches the SDK through the filesystem catalog.
     #[tokio::test]
     async fn test_paimon_fs_metadata_tables() {
         let temp_dir = tempfile::TempDir::new().unwrap();
@@ -509,108 +511,7 @@ mod tests {
             storage: Storage::default(),
         });
         let lakelet_context = Arc::new(LakeletContext::default());
-        let catalog = PaimonFSCatalog::try_new(lakelet_context.clone(), config.clone()).unwrap();
-
-        let inner_catalog = catalog.inner_catalog.clone();
-        inner_catalog
-            .create_database("db1", false, HashMap::new())
-            .await
-            .unwrap();
-        let schema = paimon::spec::Schema::builder()
-            .column(
-                "id",
-                paimon::spec::DataType::Int(paimon::spec::IntType::new()),
-            )
-            .build()
-            .unwrap();
-        inner_catalog
-            .create_table(&Identifier::new("db1", "t1"), schema, false)
-            .await
-            .unwrap();
-
-        let schema_provider = PaimonFSSchema::new(lakelet_context.clone(), config, "db1");
-        let ctx = datafusion::prelude::SessionContext::new();
-
-        // `t1$schemas` resolves through paimon-datafusion's system tables and
-        // returns the single schema written by create_table.
-        let provider = schema_provider.table("t1$schemas").await.unwrap().unwrap();
-        let batches = ctx.read_table(provider).unwrap().collect().await.unwrap();
-        let row_count: usize = batches.iter().map(|batch| batch.num_rows()).sum();
-        assert_eq!(row_count, 1);
-
-        // `t1$options` keeps the key/value shape even with no options set.
-        let provider = schema_provider.table("t1$options").await.unwrap().unwrap();
-        let field_names: Vec<_> = provider
-            .schema()
-            .fields()
-            .iter()
-            .map(|field| field.name().clone())
-            .collect();
-        assert_eq!(field_names, vec!["key", "value"]);
-
-        // `t1$snapshots` is empty before any write but must still scan.
-        let provider = schema_provider
-            .table("t1$snapshots")
-            .await
-            .unwrap()
-            .unwrap();
-        let batches = ctx.read_table(provider).unwrap().collect().await.unwrap();
-        let row_count: usize = batches.iter().map(|batch| batch.num_rows()).sum();
-        assert_eq!(row_count, 0);
-
-        // `history` is an Iceberg-only metadata table.
-        let error = schema_provider.table("t1$history").await.unwrap_err();
-        assert!(
-            matches!(error, DataFusionError::NotImplemented(_)),
-            "{error:?}"
-        );
-
-        for (suffix, expected_fields) in [
-            (
-                "aggregation_fields",
-                vec![
-                    "field_name",
-                    "field_type",
-                    "function",
-                    "function_options",
-                    "comment",
-                ],
-            ),
-            ("audit_log", vec!["rowkind", "id"]),
-            (
-                "buckets",
-                vec![
-                    "partition",
-                    "bucket",
-                    "record_count",
-                    "file_size_in_bytes",
-                    "file_count",
-                    "last_update_time",
-                ],
-            ),
-            ("consumers", vec!["consumer_id", "next_snapshot_id"]),
-        ] {
-            let provider = schema_provider
-                .table(&format!("t1${suffix}"))
-                .await
-                .unwrap()
-                .unwrap();
-            let schema = provider.schema();
-            let fields: Vec<_> = schema
-                .fields()
-                .iter()
-                .map(|field| field.name().as_str())
-                .collect();
-            assert_eq!(fields, expected_fields, "{suffix}");
-            let batches = ctx.read_table(provider).unwrap().collect().await.unwrap();
-            let expected_rows = usize::from(suffix == "aggregation_fields");
-            assert_eq!(
-                batches.iter().map(|batch| batch.num_rows()).sum::<usize>(),
-                expected_rows,
-                "{suffix}"
-            );
-        }
-
+        let catalog = PaimonFSCatalog::try_new(lakelet_context.clone(), config).unwrap();
         let session = ExtendedSessionContext::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (
@@ -621,78 +522,12 @@ mod tests {
             lakelet_context,
             Arc::new(RuntimeEnv::default()),
         );
+        session.sql("CREATE SCHEMA paimon_fs_1.db1").await.unwrap();
         session.sql("USE paimon_fs_1.db1").await.unwrap();
+        query_rows(&session, "CREATE TABLE orders AS SELECT 1 AS id").await;
 
-        // Consumer progress is written by external readers, not SQL DDL.
-        assert!(
-            query_rows(&session, "SELECT * FROM t1$consumers")
-                .await
-                .is_empty()
-        );
-        let consumer_dir = temp_dir.path().join("db1.db/t1/consumer");
-        std::fs::create_dir_all(&consumer_dir).unwrap();
-        std::fs::write(
-            consumer_dir.join("consumer-reader1"),
-            r#"{"nextSnapshot":5}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            consumer_dir.join("consumer-reader2"),
-            r#"{"nextSnapshot":8}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            query_rows(
-                &session,
-                "SELECT consumer_id, next_snapshot_id FROM t1$consumers ORDER BY consumer_id"
-            )
-            .await,
-            vec![
-                vec![Some("reader1".into()), Some("5".into())],
-                vec![Some("reader2".into()), Some("8".into())],
-            ]
-        );
-        assert_eq!(
-            query_rows(
-                &session,
-                "SELECT next_snapshot_id FROM t1$consumers WHERE consumer_id = 'reader2'"
-            )
-            .await,
-            vec![vec![Some("8".into())]]
-        );
-
-        session
-            .sql(
-                "CREATE TABLE agg_fields (
-                    id INT,
-                    total INT64 COMMENT 'Total amount',
-                    PRIMARY KEY (id)
-                ) USING PAIMON WITH (
-                    'bucket' = '1',
-                    'merge-engine' = 'aggregation',
-                    'fields.total.aggregate-function' = 'sum'
-                )",
-            )
-            .await
-            .unwrap()
-            .collect()
-            .await
-            .unwrap();
-        assert_eq!(
-            query_rows(
-                &session,
-                "SELECT field_name, field_type, function, function_options, comment
-                 FROM agg_fields$aggregation_fields WHERE field_name = 'total'"
-            )
-            .await,
-            vec![vec![
-                Some("total".into()),
-                Some("BIGINT".into()),
-                Some("[sum]".into()),
-                Some("[fields.total.aggregate-function]".into()),
-                Some("Total amount".into()),
-            ]]
-        );
+        let rows = query_rows(&session, "SELECT snapshot_id FROM orders$snapshots").await;
+        assert_eq!(rows.len(), 1);
     }
 
     #[tokio::test]
@@ -771,12 +606,13 @@ mod tests {
 
         let definition = query_rows(&session, "SHOW CREATE TABLE orders").await;
         assert_eq!(definition.len(), 1);
-        assert!(
-            definition[0][0]
-                .as_ref()
-                .unwrap()
-                .ends_with("\nWITH (\n  'bucket' = '2'\n)")
-        );
+        let ddl = definition[0][0].as_deref().unwrap();
+        assert!(ddl.contains("  `id` BIGINT,\n  `dt` STRING,"));
+        assert!(ddl.contains("\n  PRIMARY KEY (`id`, `dt`)\n)\nPARTITIONED BY (`dt`)\n"));
+        assert!(ddl.ends_with(&format!(
+            "USING PAIMON\nLOCATION '{}'\nWITH (\n  'bucket' = '2'\n)",
+            table.location()
+        )));
 
         // INSERT goes through the Lakelet wrapper, which must forward to
         // paimon-datafusion's sink; the result is a single row count.

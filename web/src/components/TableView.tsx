@@ -33,23 +33,25 @@ ModuleRegistry.registerModules([
  * than the borders.
  */
 const gridTheme = themeQuartz.withParams({
-  backgroundColor: "var(--lk-panel-alt)",
-  foregroundColor: "var(--lk-fg)",
-  borderColor: "var(--lk-border-soft)",
-  headerBackgroundColor: "var(--lk-accent-bg)",
-  headerTextColor: "var(--lk-fg-muted)",
+  browserColorScheme: "inherit",
+  backgroundColor: "var(--card)",
+  foregroundColor: "var(--foreground)",
+  borderColor: "var(--divider)",
+  headerBackgroundColor: "var(--muted)",
+  headerTextColor: "var(--muted-foreground)",
   headerFontWeight: 500,
-  headerRowBorder: { style: "solid", width: 1, color: "var(--lk-border-strong)" },
-  headerColumnBorder: { style: "solid", width: 1, color: "var(--lk-border)" },
-  headerColumnResizeHandleColor: "transparent",
-  columnBorder: { style: "solid", width: 1, color: "var(--lk-border-soft)" },
-  rowBorder: { style: "solid", width: 1, color: "var(--lk-border-soft)" },
-  oddRowBackgroundColor: "var(--lk-panel-alt)",
-  rowHoverColor: "var(--lk-hover)",
-  selectedRowBackgroundColor: "var(--lk-accent-bg)",
-  fontFamily: "var(--lk-mono)",
+  headerRowBorder: { style: "solid", width: 1, color: "var(--border)" },
+  headerColumnBorder: { style: "solid", width: 1, color: "var(--divider)" },
+  accentColor: "var(--ring)",
+  headerColumnResizeHandleColor: "var(--divider)",
+  columnBorder: { style: "solid", width: 1, color: "var(--divider)" },
+  rowBorder: { style: "solid", width: 1, color: "var(--divider)" },
+  oddRowBackgroundColor: "var(--card)",
+  rowHoverColor: "var(--accent)",
+  selectedRowBackgroundColor: "var(--accent)",
+  fontFamily: "var(--font-mono)",
   fontSize: "12px",
-  headerFontFamily: "var(--lk-mono)",
+  headerFontFamily: "var(--font-mono)",
   headerFontSize: "10.5px",
   cellHorizontalPadding: "11px",
   rowHeight: "31px",
@@ -131,7 +133,7 @@ export function TableView({ result }: { result: ResultSet }) {
         sortable: false,
         resizable: false,
         suppressMovable: true,
-        cellClass: "text-right text-[11px] text-fg-faint",
+        cellClass: "text-right text-[11px] text-muted-foreground",
         valueGetter: (params) => (params.node?.sourceRowIndex ?? 0) + 1,
       },
       // `field` is the row key, which is positional; `headerName` is the
@@ -160,6 +162,7 @@ export function TableView({ result }: { result: ResultSet }) {
         theme={gridTheme}
         rowData={result.rows}
         columnDefs={columns}
+        overlayComponentParams={{ noRows: { overlayText: "No rows returned" } }}
         defaultColDef={{ resizable: true, sortable: true }}
         suppressCellFocus
       />

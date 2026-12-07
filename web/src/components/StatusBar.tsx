@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { runShortcut } from "../editor/runMarks";
 import { useApp } from "../store";
 
 /**
@@ -12,28 +13,28 @@ export function StatusBar({ connected, busy }: { connected: boolean; busy: boole
   const scope = tab.schema ? `${tab.catalog}.${tab.schema}` : tab.catalog;
 
   return (
-    <footer className="flex h-7 shrink-0 items-center overflow-hidden bg-page font-mono text-[10.5px] text-fg-muted">
+    <footer className="flex h-10 shrink-0 items-center overflow-hidden bg-background px-1 font-mono text-xs text-muted-foreground">
       <Cell
         className={
           connected
-            ? "flex items-center gap-2 text-link"
-            : "flex items-center gap-2 bg-danger-bg text-danger-fg"
+            ? "flex items-center gap-2 text-foreground"
+            : "flex items-center gap-2 bg-destructive/15 text-destructive"
         }
       >
-        <span aria-hidden className={`h-[7px] w-[7px] ${connected ? "bg-link" : "bg-danger-fg"}`} />
+        <span aria-hidden className={`size-2.5 border border-border ${connected ? "bg-success" : "bg-destructive"}`} />
         {connected ? "Connected" : busy ? "Connecting" : "Offline"}
       </Cell>
       <Cell>{window.location.origin.replace(/^https?:/, "grpc:")}</Cell>
-      <Cell className="truncate">{scope}</Cell>
+      <Cell className="min-w-0 shrink truncate">{scope}</Cell>
       <Outcome />
-      <Cell className="ml-auto border-r-0 border-l border-line">⌘↵ Run</Cell>
+      <Cell className="ml-auto border-r-0 border-l border-divider">{runShortcut} Run</Cell>
     </footer>
   );
 }
 
 function Cell({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <span className={`shrink-0 border-r border-line px-3 leading-[18px] ${className}`}>{children}</span>
+    <span className={`shrink-0 border-r border-divider px-3 leading-[18px] ${className}`}>{children}</span>
   );
 }
 
@@ -48,14 +49,14 @@ function Outcome() {
     );
   }
   if (run.status === "error") {
-    return <Cell className="bg-danger-bg text-danger-fg">Statement failed</Cell>;
+    return <Cell className="bg-destructive/15 text-destructive">Statement failed</Cell>;
   }
   if (run.status !== "done" || !run.result) {
     return null;
   }
   return (
     <>
-      <Cell>{run.result.rowCount.toLocaleString()} rows</Cell>
+      {run.result.columns.length > 0 && <Cell>{run.result.rowCount.toLocaleString()} rows</Cell>}
       <Cell>{Math.round(run.result.elapsedMs)} ms</Cell>
     </>
   );

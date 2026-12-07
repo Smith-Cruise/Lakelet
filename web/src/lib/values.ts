@@ -37,56 +37,56 @@ export function describeColumn(field: Field): ColumnMeta {
   switch (type.typeId) {
     case Type.Int: {
       const bits = (type as { bitWidth?: number }).bitWidth ?? 32;
-      const label = bits === 64 ? "bigint" : bits === 16 ? "smallint" : bits === 8 ? "tinyint" : "int";
+      const label = bits === 64 ? "BIGINT" : bits === 16 ? "SMALLINT" : bits === 8 ? "TINYINT" : "INT";
       return { ...base, typeLabel: label, kind: "numeric", family: "number" };
     }
     case Type.Float:
-      return { ...base, typeLabel: "double", kind: "numeric", family: "number" };
+      return { ...base, typeLabel: "DOUBLE", kind: "numeric", family: "number" };
     case Type.Decimal: {
       const { precision, scale } = type as { precision?: number; scale?: number };
       return {
         ...base,
-        typeLabel: precision !== undefined ? `decimal(${precision},${scale ?? 0})` : "decimal",
+        typeLabel: precision !== undefined ? `DECIMAL(${precision},${scale ?? 0})` : "DECIMAL",
         kind: "numeric",
         family: "number",
         scale: scale ?? 0,
       };
     }
     case Type.Bool:
-      return { ...base, typeLabel: "boolean", kind: "categorical", family: "boolean" };
+      return { ...base, typeLabel: "BOOLEAN", kind: "categorical", family: "boolean" };
     case Type.Date:
-      return { ...base, typeLabel: "date", kind: "temporal", family: "temporal" };
+      return { ...base, typeLabel: "DATE", kind: "temporal", family: "temporal" };
     case Type.Time:
-      return { ...base, typeLabel: "time", kind: "temporal", family: "temporal" };
+      return { ...base, typeLabel: "TIME", kind: "temporal", family: "temporal" };
     case Type.Timestamp:
-      return { ...base, typeLabel: "timestamp", kind: "temporal", family: "temporal" };
+      return { ...base, typeLabel: "TIMESTAMP", kind: "temporal", family: "temporal" };
     case Type.Utf8:
     case Type.LargeUtf8:
-      return { ...base, typeLabel: "varchar", kind: "categorical", family: "text" };
+      return { ...base, typeLabel: "VARCHAR", kind: "categorical", family: "text" };
     case Type.Binary:
     case Type.LargeBinary:
-      return { ...base, typeLabel: "binary", kind: "categorical", family: "binary" };
+      return { ...base, typeLabel: "BINARY", kind: "categorical", family: "binary" };
     case Type.List:
     case Type.FixedSizeList:
     case Type.LargeList:
-      return { ...base, typeLabel: "array", kind: "categorical", family: "list" };
+      return { ...base, typeLabel: "ARRAY", kind: "categorical", family: "list" };
     case Type.Struct:
-      return { ...base, typeLabel: "struct", kind: "categorical", family: "struct" };
+      return { ...base, typeLabel: "STRUCT", kind: "categorical", family: "struct" };
     case Type.Map:
-      return { ...base, typeLabel: "map", kind: "categorical", family: "struct" };
+      return { ...base, typeLabel: "MAP", kind: "categorical", family: "struct" };
     case Type.Null:
-      return { ...base, typeLabel: "null", kind: "categorical", family: "other" };
+      return { ...base, typeLabel: "NULL", kind: "categorical", family: "other" };
     default: {
       // Utf8View/BinaryView arrive with their own type ids that the enum above
       // predates; classify them by name so string columns still read as text.
       const name = String(type);
       if (/utf8/i.test(name)) {
-        return { ...base, typeLabel: "varchar", kind: "categorical", family: "text" };
+        return { ...base, typeLabel: "VARCHAR", kind: "categorical", family: "text" };
       }
       if (/binary/i.test(name)) {
-        return { ...base, typeLabel: "binary", kind: "categorical", family: "binary" };
+        return { ...base, typeLabel: "BINARY", kind: "categorical", family: "binary" };
       }
-      return { ...base, typeLabel: name, kind: "categorical", family: "other" };
+      return { ...base, typeLabel: name.toUpperCase(), kind: "categorical", family: "other" };
     }
   }
 }

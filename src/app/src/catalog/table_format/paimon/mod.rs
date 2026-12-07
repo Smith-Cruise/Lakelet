@@ -31,7 +31,7 @@ impl PaimonTableProviderFactory {
             .map_err(to_datafusion_error)?
             .ok_or_else(|| {
                 DataFusionError::External(
-                    format!("Paimon schema not found at {table_location}").into(),
+                    format!("Paimon schema file not found at {table_location}").into(),
                 )
             })?;
         let inner_table = Table::new(
@@ -100,6 +100,7 @@ fn paimon_system_table_name(metadata_table_type: MetadataTableType) -> Result<&'
         MetadataTableType::Schemas => Ok("schemas"),
         MetadataTableType::Tags => Ok("tags"),
         MetadataTableType::Branches => Ok("branches"),
+        MetadataTableType::PaimonFileKeyRanges => Ok("file_key_ranges"),
         MetadataTableType::PaimonTableIndexes => Ok("table_indexes"),
         MetadataTableType::PaimonPhysicalFilesSize => Ok("physical_files_size"),
         MetadataTableType::PaimonReferencedFilesSize => Ok("referenced_files_size"),

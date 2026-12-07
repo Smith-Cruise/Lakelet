@@ -8,6 +8,7 @@ use datafusion::datasource::TableType;
 use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::{Expr, TableProviderFilterPushDown};
 use datafusion::physical_plan::ExecutionPlan;
+use paimon::arrow::build_target_arrow_schema;
 use paimon_datafusion::PaimonTableProvider;
 use std::sync::Arc;
 
@@ -23,16 +24,19 @@ impl LakeletPaimonTableProvider {
         table_location: String,
         inner_provider: PaimonTableProvider,
     ) -> Result<Self> {
-        let table = inner_provider.table();
-        let partition_column_names = table.schema().partition_keys().to_vec();
+        let schema = inner_provider.table().schema();
+        // Use the declared fields because the scan schema can include system columns.
+        let table_schema =
+            build_target_arrow_schema(schema.fields()).map_err(super::to_datafusion_error)?;
         let table_definition = TableDefinitionBuilder::new(
             table_reference,
             table_location,
             TableFormat::Paimon,
-            inner_provider.schema().as_ref().clone(),
+            Arc::unwrap_or_clone(table_schema),
         )
-        .with_partition_column_names(partition_column_names)
-        .with_table_options(table.schema().options().clone())
+        .with_primary_key_column_names(schema.primary_keys().to_vec())
+        .with_partition_column_names(schema.partition_keys().to_vec())
+        .with_table_options(schema.options().clone())
         .build();
         Ok(Self {
             inner_provider,

@@ -16,7 +16,7 @@ function Gutter({ direction }: { direction: "horizontal" | "vertical" }) {
   const horizontal = direction === "horizontal";
   return (
     <Separator
-      className={`group relative outline-none ${horizontal ? "w-px" : "h-px"} bg-line data-[separator=active]:bg-line-strong data-[separator=hover]:bg-line-strong`}
+      className={`group relative outline-none ${horizontal ? "w-px" : "h-px"} bg-divider data-[separator=active]:bg-ring data-[separator=hover]:bg-ring`}
     >
       <div className={`absolute ${horizontal ? "inset-y-0 -left-1 w-2" : "inset-x-0 -top-1 h-2"}`} />
     </Separator>
@@ -65,12 +65,7 @@ export function App() {
             setRun({
               status: "done",
               streamedRows: outcome.rowCount,
-              result: buildResultSet(
-                outcome.batches,
-                ROW_LIMIT,
-                outcome.elapsedMs,
-                outcome.truncated,
-              ),
+              result: buildResultSet(outcome, ROW_LIMIT),
             });
           } catch (error) {
             // The server already classifies failures (invalid SQL, unimplemented,
@@ -97,7 +92,7 @@ export function App() {
   );
 
   return (
-    <div className="lk-shell flex h-full flex-col bg-page">
+    <div className="lk-shell flex h-full flex-col bg-background">
       <TopBar />
 
       <Group

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { EditorState, Prec } from "@codemirror/state";
 import {
   EditorView,
@@ -10,11 +10,15 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
-import { PostgreSQL, sql } from "@codemirror/lang-sql";
+import { MySQL, sql } from "@codemirror/lang-sql";
 import { LoaderCircle, Play, Plus, X } from "lucide-react";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Kbd } from "./ui/kbd";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { ScopePicker } from "./ScopePicker";
 import { sqlKeywords } from "../editor/keywords";
-import { runGutter, runStatements } from "../editor/runMarks";
+import { runGutter, runShortcut, runStatements } from "../editor/runMarks";
 import { editorTheme, sqlHighlight } from "../editor/theme";
 import { useApp, type EditorTab } from "../store";
 
@@ -25,8 +29,10 @@ interface Props {
 }
 
 export function SqlEditor({ tab: active, running, onRun }: Props) {
-  const { tabs, activeTabId, setActiveTab, addTab, closeTab, updateSql } = useApp();
+  const { tabs, activeTabId, setActiveTab, addTab, closeTab, renameTab, updateSql } = useApp();
+  const [renameDraft, setRenameDraft] = useState<{ id: string; name: string } | null>(null);
   const host = useRef<HTMLDivElement>(null);
+  const activeTrigger = useRef<HTMLButtonElement>(null);
   const view = useRef<EditorView | null>(null);
   // One EditorState per tab, so each keeps its own undo history and cursor.
   const states = useRef(new Map<string, EditorState>());
@@ -60,10 +66,7 @@ export function SqlEditor({ tab: active, running, onRun }: Props) {
       highlightActiveLine(),
       history(),
       drawSelection(),
-      // Postgres is the closest dialect for highlighting; completion comes
-      // from our own short keyword list, so `override` sidelines the
-      // dialect's full table.
-      sql({ dialect: PostgreSQL }),
+      sql({ dialect: MySQL }),
       autocompletion({
         override: [sqlKeywords],
         activateOnTyping: true,
@@ -89,7 +92,7 @@ export function SqlEditor({ tab: active, running, onRun }: Props) {
           updateSql(activeIdRef.current, update.state.doc.toString());
         }
       }),
-        ];
+    ];
     const makeState = (doc: string) => EditorState.create({ doc, extensions });
     const initial = useApp.getState().tabs.find((tab) => tab.id === activeIdRef.current);
     const editor = new EditorView({
@@ -139,64 +142,84 @@ export function SqlEditor({ tab: active, running, onRun }: Props) {
     }
   }, [active.id, active.sql]);
 
+  useEffect(() => {
+    activeTrigger.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTabId]);
+
+  function handleNameKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+    event.preventDefault();
+    if (event.key === "Escape") event.currentTarget.value = event.currentTarget.defaultValue;
+    // Returning focus ends the edit through the same blur handler as a click outside.
+    activeTrigger.current?.focus();
+  }
+
   return (
-    <section className="flex h-full min-h-0 flex-col bg-panel-alt">
-      {/* Tab strip: the open statements, newest last. */}
-      <div className="flex h-[38px] shrink-0 items-stretch overflow-x-auto border-b border-line bg-page [scrollbar-width:thin]">
-        {tabs.map((tab) => {
-          const on = tab.id === activeTabId;
-          return (
-            <div
-              key={tab.id}
-              className={`group relative flex shrink-0 items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-[11.5px] ${
-                on ? "bg-panel-alt font-medium text-fg" : "text-fg-faint hover:text-fg"
-              }`}
-            >
-              <button type="button" className="whitespace-nowrap" onClick={() => setActiveTab(tab.id)}>
-                {tab.name}
-              </button>
-              <button
-                type="button"
-                aria-label={`Close ${tab.name}`}
-                disabled={tabs.length === 1}
-                onClick={() => closeTab(tab.id)}
-                className="flex h-5 w-5 items-center justify-center text-fg-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100 disabled:hidden"
-              >
-                <X size={12} />
-              </button>
-              {on ? <span className="absolute inset-x-0 top-0 h-0.5 bg-accent" /> : null}
-            </div>
-          );
-        })}
-        <button
-          type="button"
-          aria-label="New query tab"
-          className="flex w-8 shrink-0 items-center justify-center text-fg-faint hover:bg-hover hover:text-fg"
-          onClick={addTab}
-        >
-          <Plus size={13} />
-        </button>
+    <Tabs value={activeTabId} onValueChange={setActiveTab} className="flex h-full min-h-0 flex-col gap-0 bg-card">
+      <div className="flex shrink-0 items-center gap-3 border-b border-divider bg-background px-4 py-2.5">
+        <div className="min-w-0 overflow-x-auto p-1 [scrollbar-width:thin]">
+          <TabsList aria-label="Open queries" className="gap-1">
+            {tabs.map((tab) => (
+              <div key={tab.id} className="flex h-full shrink-0 items-center">
+                <div className="relative flex h-full items-center">
+                  <TabsTrigger
+                    value={tab.id}
+                    ref={tab.id === activeTabId ? activeTrigger : undefined}
+                    title={`${tab.name} — Double-click to rename`}
+                    aria-label={tab.name}
+                    aria-keyshortcuts="F2"
+                    onDoubleClick={() => setRenameDraft({ id: tab.id, name: tab.name })}
+                    onKeyDown={(event) => {
+                      if (event.key === "F2") {
+                        event.preventDefault();
+                        setRenameDraft({ id: tab.id, name: tab.name });
+                      }
+                    }}
+                  >
+                    <span className="max-w-64 truncate">
+                      {renameDraft?.id === tab.id ? renameDraft.name.trim() || tab.name : tab.name}
+                    </span>
+                  </TabsTrigger>
+                  {renameDraft?.id === tab.id && (
+                    <Input
+                      autoFocus
+                      aria-label="Query tab name"
+                      className="absolute inset-0 h-full text-foreground"
+                      defaultValue={tab.name}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => setRenameDraft({ id: tab.id, name: event.currentTarget.value })}
+                      onKeyDown={handleNameKey}
+                      onBlur={(event) => {
+                        const name = event.currentTarget.value.trim();
+                        if (name && name !== tab.name) renameTab(tab.id, name);
+                        setRenameDraft(null);
+                      }}
+                    />
+                  )}
+                </div>
+                {tabs.length > 1 && (
+                  <Button variant="ghost" size="icon-xs" aria-label={`Close ${tab.name}`} onClick={() => closeTab(tab.id)}>
+                    <X className="size-3" />
+                  </Button>
+                )}
+              </div>
+            ))}
+          </TabsList>
+        </div>
+        <Button variant="outline" size="icon" aria-label="New query tab" onClick={addTab}><Plus /></Button>
       </div>
 
-      {/* Toolbar: where this tab's names resolve, and the Run button. */}
-      <div className="flex h-[46px] shrink-0 items-center gap-2 border-b border-line px-3">
-        <ScopePicker tab={active} />
-        <div className="flex-1" />
-        <button
-          type="button"
-          onClick={runCurrent}
-          disabled={running}
-          className="lk-button-base"
-        >
-          <span className="lk-button-face flex h-8 items-center gap-2 rounded border border-line-strong bg-accent px-3 text-[12px] font-semibold text-accent-contrast">
-            {running ? <LoaderCircle size={12} className="animate-spin" /> : <Play size={12} fill="currentColor" />}
+      <TabsContent forceMount value={active.id} className="flex min-h-0 flex-col">
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-divider px-4 py-3">
+          <ScopePicker tab={active} />
+          <Button onClick={runCurrent} disabled={running} className="shrink-0">
+            {running ? <LoaderCircle className="animate-spin" /> : <Play fill="currentColor" />}
             {running ? "Running" : "Run"}
-            <kbd className="font-mono text-[11px] font-medium opacity-70">⌘↵</kbd>
-          </span>
-        </button>
-      </div>
-
-      <div ref={host} className="min-h-0 flex-1 overflow-hidden" />
-    </section>
+            <Kbd className="border-black/30 bg-transparent text-current shadow-none">{runShortcut}</Kbd>
+          </Button>
+        </div>
+        <div ref={host} className="min-h-0 flex-1 overflow-hidden" />
+      </TabsContent>
+    </Tabs>
   );
 }

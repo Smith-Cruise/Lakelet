@@ -20,7 +20,9 @@ Same as `paimon-rust`.
 | [`SHOW CREATE TABLE`](../sql/show-create-table.md) | |
 | [`CREATE SCHEMA`](../sql/create-schema.md) | |
 | [`DROP SCHEMA`](../sql/drop-schema.md) | |
-| [`CREATE TABLE`](../sql/create-table.md) | Supports `AS SELECT` and `LIKE`. |
+| [`CREATE TABLE`](../sql/create-table.md) | |
+| [`CREATE TABLE LIKE`](../sql/create-table-like.md) | |
+| [`CREATE TABLE AS SELECT`](../sql/create-table-as-select.md) | |
 | [`DROP TABLE`](../sql/drop-table.md) | |
 | [`INSERT INTO`](../sql/insert.md) | |
 | [`INSERT OVERWRITE`](../sql/insert.md) | Replaces only the partitions present in the input. For an unpartitioned table, it replaces all rows. |
@@ -100,6 +102,28 @@ SELECT * FROM `table_name$data_files`;
 | `file_source` | How the file was produced, such as `APPEND` or `COMPACT` |
 | `first_row_id` | First row ID assigned to the file |
 | `write_cols` | Columns the file was written with |
+
+**file_key_ranges**
+
+Returns the key range of each data file in the latest snapshot.
+
+```sql
+SELECT * FROM `table_name$file_key_ranges`;
+```
+
+| Column | Description |
+| --- | --- |
+| `partition` | Partition values for the file |
+| `bucket` | Bucket the file belongs to |
+| `file_path` | Path of the data file |
+| `file_format` | Format of the file, such as `parquet` |
+| `schema_id` | ID of the schema the file was written with |
+| `level` | LSM tree level of the file |
+| `record_count` | Number of records in the file |
+| `file_size_in_bytes` | Size of the file in bytes |
+| `min_key` | Minimum key recorded for the file, or null if unavailable |
+| `max_key` | Maximum key recorded for the file, or null if unavailable |
+| `first_row_id` | First row ID assigned to the file, or null if unassigned |
 
 **partitions**
 

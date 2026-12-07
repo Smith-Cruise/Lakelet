@@ -33,6 +33,8 @@ nav = [
       { "CALL PROCEDURE" = "sql/call-procedure.md" },
       { "CREATE SCHEMA" = "sql/create-schema.md" },
       { "CREATE TABLE" = "sql/create-table.md" },
+      { "CREATE TABLE LIKE" = "sql/create-table-like.md" },
+      { "CREATE TABLE AS SELECT" = "sql/create-table-as-select.md" },
       { "DESCRIBE" = "sql/describe.md" },
       { "DROP SCHEMA" = "sql/drop-schema.md" },
       { "DROP TABLE" = "sql/drop-table.md" },
@@ -53,6 +55,7 @@ generator = false
 
 [project.theme]
 language = "en"
+custom_dir = "overrides"
 # Fonts are self-hosted in assets/fonts for reliable loading.
 font = false
 logo = "assets/lakelet-mark.svg"
@@ -61,7 +64,6 @@ features = [
   "navigation.instant",
   "navigation.tabs",
   "navigation.footer",
-  "content.action.copy",
   "content.code.copy",
 ]
 
@@ -74,7 +76,18 @@ Catalogs = ["catalogs/*.md"]
 "Table Formats" = ["table-formats/*.md"]
 SQL = ["sql/*.md"]
 
-# Lakeside has one light theme; extra.css supplies the shared design tokens.
+# Neobrutalism light and dark modes; extra.css supplies the shared design tokens.
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
 
 [project.markdown_extensions.admonition]
 [project.markdown_extensions.attr_list]

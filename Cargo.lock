@@ -1373,9 +1373,9 @@ dependencies = [
 
 [[package]]
 name = "brotli-decompressor"
-version = "6.0.0"
+version = "6.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46087801e40b785410c352bee60e9b6226312709cf52d5fff92776cdf5cf6490"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
 dependencies = [
  "alloc-no-stdlib 3.0.0",
  "alloc-stdlib 0.3.0",
@@ -3033,9 +3033,9 @@ dependencies = [
 
 [[package]]
 name = "deltalake-core"
-version = "1.1.2"
+version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbbe04f5de2041c60621db9c6ea1d12dcfe836f61d4c23c19c8dffc9e1d34d5c"
+checksum = "b8f9b99f40c40c285e434072394b09e3da535b7ea59a357d6d1b677f22fa9c31"
 dependencies = [
  "alloc-stdlib 0.2.2",
  "arrow",
@@ -3050,7 +3050,7 @@ dependencies = [
  "arrow-schema",
  "arrow-select",
  "async-trait",
- "brotli-decompressor 6.0.0",
+ "brotli-decompressor 6.4.2",
  "buoyant_kernel",
  "buoyant_kernel_engine",
  "bytes",

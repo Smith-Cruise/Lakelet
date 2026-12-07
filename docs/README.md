@@ -26,7 +26,6 @@ zensical build
 
 The output goes to `site/` (gitignored). Open `/llms.txt` for links to the
 Markdown version of each page, or `/llms-full.txt` for all pages in one file.
-Each page also has a **Copy as Markdown** action.
 
 ## Deployment
 

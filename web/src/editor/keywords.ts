@@ -1,27 +1,25 @@
-import { completeFromList, type CompletionSource } from "@codemirror/autocomplete";
+import { completeFromList, ifNotIn, type CompletionSource } from "@codemirror/autocomplete";
 
-/**
- * The words worth completing when writing DataFusion SQL. Deliberately a
- * short list: the stock Postgres table offers `serial4` and `selective` for
- * `sel`, which is noise for an analytics workbench.
- */
+// Complete one word at a time so the same keyword works across statements.
 const KEYWORDS = [
-  "select", "from", "where", "group by", "having", "order by", "limit", "offset",
-  "join", "inner join", "left join", "right join", "full join", "cross join", "on", "using",
-  "as", "and", "or", "not", "in", "is", "null", "distinct", "all",
-  "union", "union all", "except", "intersect",
-  "case", "when", "then", "else", "end", "cast", "with", "recursive",
-  "insert into", "values", "overwrite", "create table", "drop table", "external", "location",
-  "show tables", "show catalogs", "show schemas", "show columns", "describe", "explain", "analyze",
-  "between", "like", "ilike", "exists", "asc", "desc", "nulls first", "nulls last",
-  "true", "false", "interval", "over", "partition by", "rows", "range",
-  "unbounded preceding", "unbounded following", "current row", "filter", "qualify", "unnest", "lateral",
-  "set", "copy",
+  "SELECT", "FROM", "WHERE", "GROUP", "BY", "HAVING", "ORDER", "LIMIT", "OFFSET",
+  "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "ON", "USING",
+  "AS", "AND", "OR", "NOT", "IN", "IS", "NULL", "DISTINCT", "ALL",
+  "UNION", "EXCEPT", "INTERSECT",
+  "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "WITH", "RECURSIVE",
+  "BETWEEN", "LIKE", "ILIKE", "EXISTS", "ASC", "DESC", "NULLS", "FIRST", "LAST",
+  "TRUE", "FALSE", "INTERVAL", "OVER", "PARTITION", "ROWS", "RANGE",
+  "UNBOUNDED", "PRECEDING", "FOLLOWING", "CURRENT", "ROW", "FILTER", "QUALIFY", "UNNEST", "LATERAL",
+  "INSERT", "INTO", "VALUES", "OVERWRITE", "CREATE", "DROP", "IF", "CASCADE", "RESTRICT",
+  "CATALOG", "SCHEMA", "TABLE", "VIEW", "EXTERNAL", "LOCATION", "PARTITIONED", "PRIMARY", "KEY", "COMMENT",
+  "SHOW", "CATALOGS", "SCHEMAS", "TABLES", "COLUMNS", "VARIABLES", "DESCRIBE", "EXPLAIN", "ANALYZE",
+  "USE", "CALL", "SET", "COPY",
   // Type names, for CAST and column definitions.
-  "int", "integer", "bigint", "smallint", "tinyint", "varchar", "text", "boolean",
-  "double", "float", "decimal", "date", "time", "timestamp",
+  "INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "VARCHAR", "TEXT", "BOOLEAN",
+  "DOUBLE", "FLOAT", "DECIMAL", "DATE", "TIME", "TIMESTAMP", "STRING",
 ];
 
-export const sqlKeywords: CompletionSource = completeFromList(
-  KEYWORDS.map((label) => ({ label, type: "keyword" })),
+export const sqlKeywords: CompletionSource = ifNotIn(
+  ["QuotedIdentifier", "String", "LineComment", "BlockComment", "."],
+  completeFromList(KEYWORDS.map((label) => ({ label, type: "keyword" }))),
 );

@@ -2,6 +2,9 @@ import { RangeSetBuilder, StateField, type EditorState, type RangeSet } from "@c
 import { GutterMarker, gutter } from "@codemirror/view";
 import { splitStatements, statementAt, type StatementRange } from "../lib/sql";
 
+export const isApplePlatform = /Mac|iPhone|iPad/.test(navigator.platform);
+export const runShortcut = isApplePlatform ? "⌘↵" : "Ctrl+Enter";
+
 /**
  * What Run would execute right now: every statement inside the selection, or
  * the statement under the caret when nothing is selected. The gutter bar and

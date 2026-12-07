@@ -33,6 +33,7 @@ interface AppState {
   setActiveTab: (id: string) => void;
   addTab: () => void;
   closeTab: (id: string) => void;
+  renameTab: (id: string, name: string) => void;
   updateSql: (id: string, sql: string) => void;
   setTabScope: (id: string, catalog: string, schema?: string) => void;
 
@@ -41,9 +42,6 @@ interface AppState {
 }
 
 const TABS_KEY = "lakelet.tabs";
-/** The console has a single theme; drop the key earlier versions wrote. */
-const RETIRED_THEME_KEY = "lakelet.theme";
-
 /** Mirrors the server's own defaults, so an unqualified name resolves the
  * same way from a fresh tab as from a client that sends no scope at all. */
 const DEFAULT_CATALOG = "internal";
@@ -58,18 +56,12 @@ function readStorage(key: string): string | null {
   }
 }
 
-function writeStorage(key: string, value: string): void {
+export function writeStorage(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
     // Not being able to remember a choice should not break making it.
   }
-}
-
-try {
-  localStorage.removeItem(RETIRED_THEME_KEY);
-} catch {
-  // Nothing to clean up when storage is unavailable.
 }
 
 /** Tabs are named after the moment they were opened, e.g. `2026/9/19 14:12`. */
@@ -156,6 +148,10 @@ export const useApp = create<AppState>((set, get) => ({
       activeTabId: activeTabId === id ? remaining[remaining.length - 1].id : activeTabId,
     });
   },
+  renameTab: (id, name) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, name } : tab)),
+    })),
   updateSql: (id, sql) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, sql } : tab)),

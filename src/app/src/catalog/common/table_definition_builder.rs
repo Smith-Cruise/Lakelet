@@ -10,6 +10,7 @@ pub struct TableDefinitionBuilder {
     table_location: String,
     table_format: TableFormat,
     table_schema: Schema,
+    primary_key_column_names: Vec<String>,
     partition_column_names: Vec<String>,
     table_options: BTreeMap<String, String>,
 }
@@ -26,9 +27,15 @@ impl TableDefinitionBuilder {
             table_location: table_location.into(),
             table_format,
             table_schema,
+            primary_key_column_names: vec![],
             partition_column_names: vec![],
             table_options: BTreeMap::new(),
         }
+    }
+
+    pub fn with_primary_key_column_names(mut self, primary_key_column_names: Vec<String>) -> Self {
+        self.primary_key_column_names = primary_key_column_names;
+        self
     }
 
     pub fn with_partition_column_names(mut self, partition_column_names: Vec<String>) -> Self {
@@ -52,7 +59,7 @@ impl TableDefinitionBuilder {
             escape_backtick_identifier(&self.table_reference.table)
         );
 
-        let columns = self
+        let mut columns = self
             .table_schema
             .fields()
             .iter()
@@ -63,18 +70,16 @@ impl TableDefinitionBuilder {
                     sql_type_name(field.data_type())
                 )
             })
-            .collect::<Vec<_>>()
-            .join(",\n");
-        definition.push_str(&columns);
+            .collect::<Vec<_>>();
+        if !self.primary_key_column_names.is_empty() {
+            let keys = quoted_column_names(&self.primary_key_column_names);
+            columns.push(format!("  PRIMARY KEY ({keys})"));
+        }
+        definition.push_str(&columns.join(",\n"));
         definition.push_str("\n)\n");
 
         if !self.partition_column_names.is_empty() {
-            let partition_columns = self
-                .partition_column_names
-                .iter()
-                .map(|name| format!("`{}`", escape_backtick_identifier(name)))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let partition_columns = quoted_column_names(&self.partition_column_names);
             definition.push_str(&format!("PARTITIONED BY ({partition_columns})\n"));
         }
 
@@ -113,6 +118,14 @@ fn table_format_sql(table_format: TableFormat) -> &'static str {
 
 fn escape_backtick_identifier(value: &str) -> String {
     value.replace('`', "``")
+}
+
+fn quoted_column_names(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("`{}`", escape_backtick_identifier(name)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn escape_sql_string(value: &str) -> String {

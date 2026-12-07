@@ -1,6 +1,6 @@
 /** Turns decoded Arrow batches into the rows the UI renders. */
 
-import type { RecordBatch } from "apache-arrow";
+import type { QueryOutcome } from "../flight/client";
 import { describeColumn, formatValue, type ColumnMeta } from "./values";
 
 /** Formatted cell text, or null so the grid can tell a NULL from an empty string. */
@@ -27,18 +27,13 @@ export interface ResultSet {
 }
 
 export function buildResultSet(
-  batches: RecordBatch[],
+  { schema, batches, elapsedMs, truncated }: QueryOutcome,
   limit: number,
-  elapsedMs: number,
-  truncated: boolean,
 ): ResultSet {
-  const first = batches[0];
-  const columns: ResultColumn[] = first
-    ? first.schema.fields.map((field, position) => ({
-        ...describeColumn(field),
-        key: `c${position}`,
-      }))
-    : [];
+  const columns: ResultColumn[] = schema.fields.map((field, position) => ({
+    ...describeColumn(field),
+    key: `c${position}`,
+  }));
 
   const rows: Row[] = [];
   outer: for (const batch of batches) {
