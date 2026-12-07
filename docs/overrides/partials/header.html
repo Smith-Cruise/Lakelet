@@ -1,5 +1,6 @@
 {# Zensical header with a home link on the site name. #}
-{% set home = config.extra.homepage | d(nav.homepage.url, true) | url %}
+{# Instant navigation resolves nonempty links before retaining the brand. #}
+{% set home = (config.extra.homepage | d(nav.homepage.url, true) | url) or "." %}
 {% set class = "md-header" %}
 {% if "navigation.tabs.sticky" in features %}
   {% set class = class ~ " md-header--shadow md-header--lifted" %}

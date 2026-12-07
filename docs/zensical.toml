@@ -64,7 +64,6 @@ features = [
   "navigation.instant",
   "navigation.tabs",
   "navigation.footer",
-  "content.action.copy",
   "content.code.copy",
 ]
 

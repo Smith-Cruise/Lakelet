@@ -25,14 +25,15 @@ for reference tables, code and supporting text so that the next action stands ou
 
 Use 2px solid outlines on controls, cards, code blocks and table frames. Use 1px
 muted dividers inside dense tables and explorers. Hard shadows extend equally
-right and down with zero blur. The docs use 2px on compact controls, 3px on
+right and down with zero blur. The docs use 2px on keycaps and selected tabs, 3px on
 reading surfaces, 4px on action buttons and 6px on showcase frames.
 [Official theme and type settings](https://neobrutalism.com/docs/installation)
 
 ## Type and brand
 
 - Use **Archivo Black** at its native 400 weight for headings and the Lakelet
-  wordmark. Use **Space Grotesk** for prose, navigation and controls.
+  wordmark, Button labels, Tabs triggers and Alert titles. Use **Space Grotesk**
+  for prose and navigation.
 - Use **JetBrains Mono** for SQL, shell commands, identifiers, results and CLI
   captures. Serve the fonts from `docs/src/assets/fonts/` with their licenses.
 - Keep the three-cut lightning mark and the wordmark’s home link. The homepage
@@ -62,6 +63,11 @@ styles in plain CSS. Map the semantic tokens to Zensical’s theme variables in
 `docs/src/stylesheets/extra.css`, including the RGB channels consumed by the
 search dialog. The native `default` and `slate` palettes follow the initial
 system preference and persist the reader’s manual selection.
+
+Use the registry’s small Button size for the demo toolbar and the search
+trigger (14px type, 20px line height, 4px vertical and 12px horizontal padding).
+Pair the search trigger with a small icon button and a 20px Kbd. Keep button
+labels and shadows fully opaque on hover and focus.
 
 Keep the shared header grid at 58.4rem across instant navigation. The homepage
 bands can span the viewport. The Console demo preserves its desktop proportions
