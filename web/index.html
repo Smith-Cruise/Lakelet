@@ -3,8 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#14170F" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+      function applyTheme() {
+        let theme;
+        try { theme = localStorage.getItem("lakelet.theme"); } catch { /* Storage may be blocked. */ }
+        document.documentElement.classList.toggle("dark", theme === "dark" || (theme !== "light" && systemTheme.matches));
+      }
+      applyTheme();
+      systemTheme.addEventListener("change", applyTheme);
+      window.addEventListener("storage", (event) => {
+        if (event.key === "lakelet.theme" || event.key === null) applyTheme();
+      });
+    </script>
+    <link rel="license" href="../docs/src/assets/fonts/OFL.txt?no-inline" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Lakelet Console</title>
   </head>

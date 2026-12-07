@@ -13,6 +13,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    fs: { allow: [".", "../docs/src/assets/fonts"] },
     // In production the page and the Flight service share an origin. The dev
     // server has to forward the gRPC-Web calls so the client can keep using
     // window.location.origin either way.

@@ -1,204 +1,135 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-/* Self-hosted, because the console is embedded in the binary and often runs
-   with no internet. Only the latin subsets are referenced, so only those two
-   files end up in the bundle; importing the packages' own stylesheets would
-   pull in every script (~2 MB) for nothing. */
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant data-active (&[data-state="active"]);
+@custom-variant data-open (&[data-state="open"]);
+@custom-variant data-closed (&[data-state="closed"]);
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
+
 @font-face {
-  font-family: "Inter Variable";
-  font-style: normal;
+  font-family: "Archivo Black";
+  font-weight: 400;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
-    format("woff2-variations");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
-    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
-    U+2212, U+2215, U+FEFF, U+FFFD;
+  src: url("../../docs/src/assets/fonts/archivo-black-latin.woff2") format("woff2");
 }
-
 @font-face {
-  font-family: "JetBrains Mono Variable";
-  font-style: normal;
+  font-family: "Space Grotesk";
+  font-weight: 300 700;
   font-display: swap;
+  src: url("../../docs/src/assets/fonts/space-grotesk-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
   font-weight: 100 800;
-  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2")
-    format("woff2-variations");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
-    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
-    U+2212, U+2215, U+FEFF, U+FFFD;
+  font-display: swap;
+  src: url("../../docs/src/assets/fonts/jetbrains-mono-latin.woff2") format("woff2");
 }
 
-/* Lakeside: warm paper, lake-blue actions and a small sun-yellow highlight.
-   Keep these tokens aligned with docs/src/stylesheets/extra.css and DESIGN.md.
-   Pale accents are fills; text and keyboard focus use ink or deep blue. */
 :root {
-  --lk-page: #f5f1e9;
-  --lk-panel: #fffcf7;
-  --lk-panel-alt: #ffffff;
-  --lk-sub: #ece8df;
-  --lk-border: rgba(48, 56, 58, 0.18);
-  --lk-border-soft: rgba(48, 56, 58, 0.08);
-  --lk-border-strong: #30383a;
-  --lk-fg: #30383a;
-  --lk-fg-muted: #5b686a;
-  --lk-fg-faint: #627174;
-  --lk-accent: #95d5ee;
-  --lk-accent-deep: #78c4e2;
-  --lk-accent-bg: #e5f4fa;
-  --lk-accent-contrast: #30383a;
-  --lk-link: #24657c;
-  --lk-sun: #f3cf65;
-  --lk-sun-bg: #fff3ce;
-  --lk-hover: rgba(48, 56, 58, 0.06);
-  --lk-danger-bg: #fce9e4;
-  --lk-danger-fg: #a6362b;
-  --lk-success-bg: #e5f4fa;
-  --lk-success-fg: #30383a;
-  --lk-warning-bg: #fff3ce;
-  --lk-warning-fg: #805a12;
-  --lk-shadow: 3px 3px 0 var(--lk-border-strong);
-  --lk-shadow-press: 2px 2px 0 var(--lk-border-strong);
-  --lk-button-lift: 7px;
-  --lk-button-duration: 120ms;
-  --lk-button-press-duration: 30ms;
-  --lk-syntax-keyword: #285e88;
-  --lk-syntax-string: #39704e;
-  --lk-syntax-number: #95602c;
-  --lk-syntax-comment: #627174;
-  --lk-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", sans-serif;
-  --lk-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas,
-    monospace;
   color-scheme: light;
+  --background: #fff7e8;
+  --foreground: #000;
+  --card: #fff;
+  --primary: #ffdc58;
+  --primary-hover: #ffd12e;
+  --primary-foreground: #000;
+  --secondary: #000;
+  --secondary-foreground: #fff;
+  --muted: #efe7d6;
+  --muted-foreground: #6b6355;
+  --accent: #ffe7a3;
+  --destructive: #e63946;
+  --destructive-foreground: #fff;
+  --border: #000;
+  --ring: #000;
+  --divider: rgb(0 0 0 / 22%);
+  --success: #8bd69f;
+  --syntax-keyword: #794500;
+  --syntax-string: #116329;
+  --syntax-number: #9a3412;
+}
+:root.dark {
+  color-scheme: dark;
+  --background: #1a1815;
+  --foreground: #f5f0e6;
+  --card: #262320;
+  --secondary: #3a352f;
+  --secondary-foreground: #f5f0e6;
+  --muted: #2e2a24;
+  --muted-foreground: #b3ac9e;
+  --accent: #38342b;
+  --destructive: #ff6b6b;
+  --destructive-foreground: #1a1815;
+  --ring: #ffdc58;
+  --divider: rgb(245 240 230 / 22%);
+  --syntax-keyword: #ffd978;
+  --syntax-string: #a9de91;
+  --syntax-number: #ffb48a;
 }
 
 @theme inline {
-  --color-page: var(--lk-page);
-  --color-panel: var(--lk-panel);
-  --color-panel-alt: var(--lk-panel-alt);
-  --color-sub: var(--lk-sub);
-  --color-line: var(--lk-border);
-  --color-line-soft: var(--lk-border-soft);
-  --color-line-strong: var(--lk-border-strong);
-  --color-fg: var(--lk-fg);
-  --color-fg-muted: var(--lk-fg-muted);
-  --color-fg-faint: var(--lk-fg-faint);
-  --color-accent: var(--lk-accent);
-  --color-accent-deep: var(--lk-accent-deep);
-  --color-accent-bg: var(--lk-accent-bg);
-  --color-accent-contrast: var(--lk-accent-contrast);
-  --color-link: var(--lk-link);
-  --color-sun: var(--lk-sun);
-  --color-sun-bg: var(--lk-sun-bg);
-  --color-hover: var(--lk-hover);
-  --color-danger-bg: var(--lk-danger-bg);
-  --color-danger-fg: var(--lk-danger-fg);
-  --color-success-bg: var(--lk-success-bg);
-  --color-success-fg: var(--lk-success-fg);
-  --color-warning-bg: var(--lk-warning-bg);
-  --color-warning-fg: var(--lk-warning-fg);
-  --shadow-card: var(--lk-shadow);
-  --shadow-press: var(--lk-shadow-press);
-
-  --font-sans: var(--lk-sans);
-  --font-mono: var(--lk-mono);
-
-  /* A small corner softens controls; data grids and pane joins stay square. */
-  --radius: 2px;
-  --radius-xs: 2px;
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
-  --radius-xl: 2px;
-  --radius-2xl: 2px;
-  --radius-3xl: 2px;
-  --radius-4xl: 2px;
+  --font-head: "Archivo Black", system-ui, sans-serif;
+  --font-sans: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius: 0px;
+  --radius-sm: 0px;
+  --shadow-sm: 2px 2px 0 var(--border);
+  --shadow-md: 4px 4px 0 var(--border);
+  --shadow-lg: 6px 6px 0 var(--border);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-input: var(--card);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary-hover: color-mix(in srgb, var(--secondary) 86%, var(--foreground));
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-divider: var(--divider);
+  --color-success: var(--success);
 }
 
-html,
-body,
-#root {
-  height: 100%;
+@layer base {
+  *, ::before, ::after { border-color: var(--border); }
+  html, body, #root { height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); }
+  button:not(:disabled), a { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  ::selection { background: var(--primary); color: var(--primary-foreground); }
 }
 
-body {
-  margin: 0;
-  background: var(--lk-page);
-  color: var(--lk-fg);
-  font-family: var(--lk-sans);
-  font-size: 13px;
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Gutter bar marking the lines Run would execute. One element per line, each
-   the full line height, so a multi-line statement reads as a single bar. */
-.lk-run-gutter {
-  width: 10px;
-}
-.lk-run-gutter .cm-gutterElement {
-  padding: 0;
-}
-.lk-run-mark {
-  width: 3px;
-  height: 100%;
-  margin-left: 3px;
-  background: var(--lk-accent);
-}
-
-/* NULL cells: dimmed so they read as absent, not as an empty string. */
-.ag-cell.lk-null {
-  color: var(--lk-fg-faint);
-  font-style: italic;
-}
-
-/* The console is a single working sheet on a paper canvas. */
 .lk-shell { min-width: 960px; }
-.lk-workspace {
-  margin: 0 12px;
-  border: 1px solid var(--lk-border-strong);
-  background: var(--lk-panel-alt);
-}
-.lk-shell button:not(:disabled), .lk-shell a { cursor: pointer; }
-.lk-shell button:focus-visible, .lk-shell a:focus-visible,
-.lk-shell input:focus-visible, [data-radix-menu-content] :focus-visible {
-  outline: 2px solid var(--lk-link);
-  outline-offset: 2px;
-}
-.lk-shell ::selection { background: var(--lk-accent-bg); }
-.lk-shell .cm-content:focus-visible { outline: none; }
-.lk-scope { min-width: 0; }
-.lk-scope > button { min-width: 0; max-width: 200px; }
-.lk-scope svg { flex-shrink: 0; }
-.lk-scope-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-workspace { margin: 0 16px; border: 2px solid var(--border); background: var(--card); box-shadow: 4px 4px var(--border); }
+.lk-run-gutter { width: 10px; }
+.lk-run-gutter .cm-gutterElement { padding: 0; }
+.lk-run-mark { width: 3px; height: 100%; margin-left: 3px; background: var(--ring); }
+.ag-cell.lk-null { color: var(--muted-foreground); font-style: italic; }
+.cm-content:focus-visible { outline: none; }
 
-/* A fixed base keeps the hover target stable as the button face lifts. */
-.lk-button-base {
-  display: inline-flex;
-  flex-shrink: 0;
-  border-radius: 2px;
-  background: var(--lk-border-strong);
-}
-.lk-button-face { transition: transform var(--lk-button-duration) ease-in-out; }
-@media (hover: hover) and (pointer: fine) {
-  .lk-button-base:hover:not(:disabled) .lk-button-face {
-    transform: translate(var(--lk-button-lift), calc(-1 * var(--lk-button-lift)));
-  }
-}
-.lk-button-base:focus-visible .lk-button-face { transform: translate(var(--lk-button-lift), calc(-1 * var(--lk-button-lift))); }
-.lk-button-base:active:not(:disabled) .lk-button-face {
-  transform: none;
-  transition-duration: var(--lk-button-press-duration);
-  background: var(--lk-accent-deep);
-}
-.lk-button-base:disabled { cursor: default; }
-.lk-button-base:disabled .lk-button-face { background: var(--lk-sub); color: var(--lk-fg-muted); }
+[data-slot="button"]:focus-visible, [data-slot="dropdown-menu-trigger"]:focus-visible,
+[data-slot="tabs-trigger"]:focus-visible,
+[data-slot="input"]:focus-visible { outline-color: var(--ring); }
+.dark :is([data-slot="button"]:not([data-variant="default"]), [data-slot="dropdown-menu-trigger"], [role="tab"][aria-selected="false"]):hover,
+.dark [role^="menuitem"][data-highlighted] { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .lk-button-base:hover:not(:disabled) .lk-button-face,
-  .lk-button-base:focus-visible .lk-button-face { transform: none; background: var(--lk-accent-deep); }
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  :is([data-slot="button"], [data-slot="dropdown-menu-trigger"]):is(:hover, :active) { translate: none; }
+  :is([data-slot="button"], [data-slot="dropdown-menu-trigger"]):is([data-variant="default"], [data-variant="outline"]):is(:hover, :active) {
+    box-shadow: 4px 4px 0 var(--border);
   }
 }

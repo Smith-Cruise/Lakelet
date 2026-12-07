@@ -10,6 +10,9 @@ import {
   Search,
   Table2,
 } from "lucide-react";
+import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { describeError, describeTable, listSchemas, listTables } from "../flight/client";
 import { useApp } from "../store";
 
@@ -27,7 +30,7 @@ function nodeKey(...parts: string[]): string {
 }
 
 const ROW =
-  "flex h-[30px] w-full items-center gap-1.5 px-2.5 text-left font-mono text-[12.5px] whitespace-nowrap hover:bg-hover";
+  "flex h-[30px] w-full items-center gap-1.5 px-2.5 text-left font-mono text-[12.5px] whitespace-nowrap hover:bg-accent focus-visible:-outline-offset-2 dark:hover:inset-ring-1 dark:hover:inset-ring-ring";
 
 export function CatalogTree({
   catalogs,
@@ -44,35 +47,36 @@ export function CatalogTree({
     filter.trim() === "" || name.toLowerCase().includes(filter.trim().toLowerCase());
 
   return (
-    <aside className="flex h-full w-full flex-col bg-page">
-      <div className="flex h-[38px] shrink-0 items-center border-b border-line px-3">
-        <span className="truncate text-[12px] font-semibold text-fg">
+    <aside className="flex h-full w-full flex-col bg-background">
+      <div className="flex shrink-0 items-center gap-2 border-b border-divider px-4 py-3">
+        <span className="truncate font-head text-base tracking-tight">
           Data explorer
         </span>
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="icon-sm"
           aria-label="Refresh catalogs"
           onClick={onRefresh}
-          className="ml-auto flex h-6 w-6 items-center justify-center text-fg-faint hover:bg-hover hover:text-fg"
+          className="ml-auto"
         >
           <RefreshCw size={13} className={loadingCatalogs ? "animate-spin" : undefined} />
-        </button>
+        </Button>
       </div>
 
-      <div className="m-3 flex h-[32px] shrink-0 items-center gap-2 rounded border border-line bg-panel-alt px-2.5 focus-within:outline-2 focus-within:outline-link">
-        <Search size={13} className="text-fg-faint" />
-        <input
+      <div className="relative m-4 shrink-0">
+        <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
+        <Input
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           aria-label="Search tables"
           placeholder="Search tables…"
-          className="w-full bg-transparent font-mono text-[12px] outline-none placeholder:text-fg-faint"
+          className="pl-9"
         />
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         {catalogsError ? (
-          <p className="mx-2 bg-danger-bg px-2.5 py-2 text-[12px] text-danger-fg">
+          <p className="mx-2 bg-destructive/15 px-2.5 py-2 text-[12px] text-destructive">
             {catalogsError}
           </p>
         ) : null}
@@ -125,7 +129,7 @@ function CatalogNode({
     <div>
       <button type="button" className={ROW} aria-expanded={expanded} onClick={onToggle}>
         <Chevron expanded={expanded} />
-        <Database size={14} className="shrink-0 text-fg-faint" />
+        <Database size={14} className="shrink-0 text-muted-foreground" />
         <span className="truncate">{catalog}</span>
       </button>
 
@@ -189,7 +193,7 @@ function SchemaNode({
     <div>
       <button type="button" className={`${ROW} pl-6`} aria-expanded={expanded} onClick={onToggle}>
         <Chevron expanded={expanded} />
-        <Folder size={14} className="shrink-0 text-fg-faint" />
+        <Folder size={14} className="shrink-0 text-muted-foreground" />
         <span className="truncate">{schema}</span>
       </button>
 
@@ -247,14 +251,11 @@ function TableNode({ catalog, schema, table, expanded, onToggle, selected, onPic
         aria-expanded={expanded}
         onClick={onToggle}
         onDoubleClick={() => onPickTable(catalog, schema, table)}
-        className={`${ROW} pl-10 ${
-          selected
-            ? "bg-accent-bg font-medium text-fg shadow-[inset_3px_0_0_var(--lk-accent)] hover:bg-accent-bg"
-            : ""
-        }`}
+        aria-current={selected || undefined}
+        className={cn(ROW, "pl-10", selected && "bg-primary font-semibold text-primary-foreground hover:bg-primary [&_svg]:text-primary-foreground")}
       >
         <Chevron expanded={expanded} />
-        <Table2 size={14} className={`shrink-0 ${selected ? "text-fg" : "text-fg-faint"}`} />
+        <Table2 size={14} className={`shrink-0 ${selected ? "text-foreground" : "text-muted-foreground"}`} />
         <span className="truncate">{table}</span>
       </button>
 
@@ -266,12 +267,12 @@ function TableNode({ catalog, schema, table, expanded, onToggle, selected, onPic
         >
           {(columns.data ?? []).map((column) => (
             <div key={column.name} className={`${ROW} cursor-default pl-16 hover:bg-transparent`}>
-              <RectangleVertical size={12} className="shrink-0 text-fg-faint" />
+              <RectangleVertical size={12} className="shrink-0 text-muted-foreground" />
               <span className="truncate" title={column.name}>
                 {column.name}
               </span>
               <span
-                className="ml-auto shrink-0 pl-3 text-[11px] text-fg-faint"
+                className="ml-auto shrink-0 pl-3 text-[11px] text-muted-foreground"
                 title={column.typeLabel}
               >
                 {column.typeLabel}
@@ -279,7 +280,7 @@ function TableNode({ catalog, schema, table, expanded, onToggle, selected, onPic
             </div>
           ))}
           {columns.data && columns.data.length === 0 ? (
-            <p className="h-[30px] pl-[72px] font-mono text-[12px] leading-[30px] text-fg-faint">no columns</p>
+            <p className="h-[30px] pl-[72px] font-mono text-[12px] leading-[30px] text-muted-foreground">no columns</p>
           ) : null}
         </NodeStatus>
       ) : null}
@@ -289,7 +290,7 @@ function TableNode({ catalog, schema, table, expanded, onToggle, selected, onPic
 
 function Chevron({ expanded }: { expanded: boolean }) {
   const Icon = expanded ? ChevronDown : ChevronRight;
-  return <Icon size={12} className="w-3 shrink-0 text-fg-faint" />;
+  return <Icon size={12} className="w-3 shrink-0 text-muted-foreground" />;
 }
 
 function NodeStatus({
@@ -306,7 +307,7 @@ function NodeStatus({
   if (pending) {
     return (
       <p
-        className="h-[30px] font-mono text-[12px] leading-[30px] text-fg-faint"
+        className="h-[30px] font-mono text-[12px] leading-[30px] text-muted-foreground"
         style={{ paddingLeft: indent + 8 }}
       >
         loading…
@@ -316,7 +317,7 @@ function NodeStatus({
   if (error) {
     return (
       <p
-        className="my-1 mr-2 bg-danger-bg py-1.5 pr-2.5 text-[12px] text-danger-fg"
+        className="my-1 mr-2 bg-destructive/15 py-1.5 pr-2.5 text-[12px] text-destructive"
         style={{ paddingLeft: indent + 8 }}
       >
         {error}

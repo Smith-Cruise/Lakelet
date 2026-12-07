@@ -1,6 +1,6 @@
 # Lakelet design language
 
-Lakelet’s documentation uses the default light and dark themes from
+Lakelet’s documentation and SQL console use the default light and dark themes from
 [NeoBrutalism.com (formerly RetroUI)](https://neobrutalism.com/docs). Read this
 guide before making visual changes in `docs/` or `web/`.
 
@@ -77,10 +77,14 @@ persistence, keyboard focus, copy controls and both demos.
 
 ### Web SQL console
 
-The Web UI migration is a later phase. Its resizable workspace has a 960px
-minimum width. The homepage demo mirrors the console’s 60px top bar, 38px tabs,
-46px toolbar, 36px grid headers and 31px result rows.
+Use the [official Radix registry](https://neobrutalism.com/docs/installation)
+for buttons, tabs, menus, inputs, tooltips, alerts and shortcut labels. Keep
+their default spacing in the toolbars. The working console is the visual
+reference for the documentation demo.
 
-When adopting the official React components, map the semantic tokens through
-the console’s Tailwind theme and into the editor and result grid. The embedded
-console needs to load its fonts offline.
+Keep the resizable explorer, SQL editor and result grid in a workspace at
+least 960px wide. Use the same semantic colors in Tailwind, CodeMirror and
+AG Grid. Preserve tab history, grid sorting and panel sizes when switching
+themes. The console follows the system theme until the reader chooses one
+in the header. The production bundle includes the three documentation fonts
+and their OFL license so the console works offline.

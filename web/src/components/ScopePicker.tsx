@@ -1,14 +1,13 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Button } from "./ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { ChevronDown, Database, Folder, type LucideIcon } from "lucide-react";
 import { listCatalogs, listSchemas } from "../flight/client";
 import { useApp, type EditorTab } from "../store";
-
-const MENU_CLASS =
-  "z-50 max-h-80 min-w-48 overflow-auto border border-line-strong bg-panel-alt p-1 font-mono text-[12px] shadow-card";
-const ITEM_CLASS =
-  "flex h-7 cursor-default items-center px-2.5 outline-none data-[highlighted]:bg-accent-bg data-[highlighted]:text-fg";
 
 /**
  * The catalog and schema this tab's statements resolve against, as two
@@ -32,8 +31,9 @@ export function ScopePicker({ tab }: { tab: EditorTab }) {
   }, [tab.id, tab.catalog, tab.schema, schemas.data, setTabScope]);
 
   return (
-    <div className="lk-scope flex items-center gap-1">
+    <div className="flex min-w-0 items-center gap-3">
       <Chip
+        name="Catalog"
         icon={Database}
         label={tab.catalog}
         options={catalogs.data ?? []}
@@ -42,6 +42,7 @@ export function ScopePicker({ tab }: { tab: EditorTab }) {
         onSelect={(catalog) => setTabScope(tab.id, catalog, undefined)}
       />
       <Chip
+        name="Schema"
         icon={Folder}
         label={tab.schema ?? "select schema"}
         muted={!tab.schema}
@@ -53,6 +54,7 @@ export function ScopePicker({ tab }: { tab: EditorTab }) {
 }
 
 interface ChipProps {
+  name: string;
   icon: LucideIcon;
   label: string;
   muted?: boolean;
@@ -60,31 +62,29 @@ interface ChipProps {
   onSelect: (value: string) => void;
 }
 
-function Chip({ icon: Icon, label, muted, options, onSelect }: ChipProps) {
+function Chip({ name, icon: Icon, label, muted, options, onSelect }: ChipProps) {
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger
-        className={`flex h-[30px] items-center gap-1.5 rounded border border-line px-2.5 font-mono text-[12px] outline-none hover:border-line-strong focus-visible:shadow-[0_0_0_2px_var(--lk-accent)] ${
-          muted ? "text-fg-faint" : "text-fg"
-        }`}
-      >
-        <Icon size={13} className="text-fg-faint" />
-        <span className="lk-scope-label">{label}</span>
-        <ChevronDown size={11} className="text-fg-faint" />
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content className={MENU_CLASS} align="start" sideOffset={6}>
-          {options.length === 0 ? (
-            <div className="px-2.5 py-1.5 text-fg-faint">nothing to choose</div>
-          ) : (
-            options.map((name) => (
-              <DropdownMenu.Item key={name} className={ITEM_CLASS} onSelect={() => onSelect(name)}>
-                {name}
-              </DropdownMenu.Item>
-            ))
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" className="min-w-0 max-w-52 font-mono text-sm" aria-label={`${name}: ${label}`} title={label}>
+          <Icon />
+          <span className={muted ? "truncate text-muted-foreground" : "truncate"}>{label}</span>
+          <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={8} className="max-h-80 max-w-sm min-w-48 font-mono">
+        {options.length === 0 ? (
+          <div className="px-2 py-1.5 text-sm text-muted-foreground">nothing to choose</div>
+        ) : (
+          <DropdownMenuRadioGroup value={label} onValueChange={onSelect}>
+            {options.map((option) => (
+              <DropdownMenuRadioItem key={option} value={option} className="break-all data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground">
+                {option}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

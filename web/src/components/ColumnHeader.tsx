@@ -41,7 +41,7 @@ export function ColumnHeader(params: IHeaderParams & HeaderContext) {
 
   const name = (
     <Tip label={meta.typeLabel}>
-      <span className="min-w-0 truncate text-[11px] font-medium text-fg-muted" title={meta.name}>
+      <span className="min-w-0 truncate text-[11px] font-medium text-muted-foreground" title={meta.name}>
         {meta.name}
       </span>
     </Tip>
@@ -52,7 +52,7 @@ export function ColumnHeader(params: IHeaderParams & HeaderContext) {
         type="button"
         aria-label={next}
         onClick={(event) => progressSort(event.shiftKey)}
-        className={`flex h-6 w-6 shrink-0 items-center justify-center text-fg-faint hover:text-fg ${
+        className={`flex h-6 w-6 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground ${
           sorted ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         }`}
       >
