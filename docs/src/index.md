@@ -16,8 +16,8 @@ hide:
 
 <p class="ll-hero__lead">Explore Iceberg, Delta Lake, Paimon and Hive with SQL. From your terminal or your browser.</p>
 
-[<span class="ll-button-face">Getting Started</span>](getting-started.md){ .md-button .md-button--primary }
-[<span class="ll-button-face">View on GitHub</span>](https://github.com/Smith-Cruise/Lakelet){ .md-button }
+[Getting Started](getting-started.md){ .md-button .md-button--primary }
+[View on GitHub](https://github.com/Smith-Cruise/Lakelet){ .md-button }
 
 <div class="ll-install" markdown>
 
@@ -32,7 +32,53 @@ curl -fsSL https://lakelet.dev/install.sh | sh
 
 </div>
 
-<img class="ll-hero__art" src="assets/lake-query.svg" width="560" height="460" alt="" aria-hidden="true">
+<div class="ll-hero__art" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="460" viewBox="0 0 560 460" fill="none">
+  <g stroke="var(--border)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="463" cy="79" r="31" fill="var(--border)" stroke="none"/>
+    <circle cx="459" cy="75" r="31" fill="var(--primary)"/>
+    <path d="M459 28v-10m0 112v-10m47-45h10m-114 0h10m79-33 7-7m-74 74-7 7m74-7 7 7m-74-74-7-7"/>
+    <path d="M69 221c-23-38 38-73 98-66 40-42 130-40 165-8 76-13 155 21 149 70 60 32 59 84 12 108-5 53-104 76-163 51-69 38-171 20-193-19-77 2-129-43-98-82-22-17-9-44 30-54Z" fill="var(--border)" stroke="none"/>
+    <path d="M65 216c-23-38 38-73 98-66 40-42 130-40 165-8 76-13 155 21 149 70 60 32 59 84 12 108-5 53-104 76-163 51-69 38-171 20-193-19-77 2-129-43-98-82-22-17-9-44 30-54Z" fill="#4db8ff"/>
+    <path d="M73 254c-14 17-7 35 19 43m54 40c45 25 106 28 155 10m108-15c37-3 63-15 70-32M92 212c7-20 30-31 56-30M351 168c38-4 77 8 91 25" stroke="var(--border)" stroke-width="1.8"/>
+    <path d="M99 273h13m7 0h9m-4 7h13m269-36h15m7 0h10m-6 7h11M274 348h12m8 0h9" stroke="var(--border)" stroke-width="1.8"/>
+    <path d="m87 339 58-49m115 68 4-68m168 39-53-39" stroke-dasharray="5 5"/>
+    <g transform="rotate(-3 266 178)">
+      <rect x="119" y="81" width="302" height="210" fill="var(--border)" stroke="none"/>
+      <rect x="112" y="74" width="302" height="210" fill="var(--card)"/>
+      <path d="M112 108h302"/>
+      <rect x="126" y="86" width="10" height="10" fill="var(--primary)"/>
+      <rect x="142" y="86" width="10" height="10" fill="var(--secondary)"/>
+      <path d="m385 88 6 6m0-6-6 6" stroke="var(--foreground)"/>
+      <g stroke="none" font-family="var(--font-mono)" font-weight="700">
+        <text x="164" y="95" font-size="11" fill="var(--muted-foreground)">lakelet.sql</text>
+        <text x="132" y="139" font-size="15" fill="var(--md-code-hl-keyword-color)">SELECT <tspan fill="var(--foreground)">*</tspan></text>
+        <text x="132" y="163" font-size="15" fill="var(--md-code-hl-keyword-color)">FROM <tspan fill="var(--foreground)">your_lake;</tspan></text>
+      </g>
+      <rect x="132" y="185" width="262" height="77" fill="var(--card)"/>
+      <path d="M132 185h262v22H132Z" fill="var(--primary)"/>
+      <path d="M132 207h262m-262 18h262m-262 18h262M180 185v77m104-77v77" stroke="var(--border-muted)" stroke-width="1.5"/>
+      <path d="M143 196h22m27 0h55m49 0h47" stroke="var(--primary-foreground)" stroke-width="2"/>
+      <path d="M143 216h12m37 0h36m68 0h65M143 234h12m37 0h61m43 0h42M143 253h12m37 0h43m61 0h57" stroke="var(--foreground)" stroke-width="2"/>
+    </g>
+    <g font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--foreground)">
+      <rect x="30" y="327" width="93" height="35" fill="var(--border)" stroke="none"/>
+      <rect x="26" y="323" width="93" height="35" fill="var(--card)"/>
+      <text x="72.5" y="345" text-anchor="middle" stroke="none">Iceberg</text>
+      <rect x="149" y="369" width="112" height="35" fill="var(--border)" stroke="none"/>
+      <rect x="145" y="365" width="112" height="35" fill="var(--card)"/>
+      <text x="201" y="387" text-anchor="middle" stroke="none">Delta Lake</text>
+      <rect x="304" y="369" width="85" height="35" fill="var(--border)" stroke="none"/>
+      <rect x="300" y="365" width="85" height="35" fill="var(--card)"/>
+      <text x="342.5" y="387" text-anchor="middle" stroke="none">Paimon</text>
+      <rect x="439" y="327" width="71" height="35" fill="var(--border)" stroke="none"/>
+      <rect x="435" y="323" width="71" height="35" fill="var(--primary)"/>
+      <text x="470.5" y="345" text-anchor="middle" stroke="none" fill="var(--primary-foreground)">Hive</text>
+    </g>
+    <path d="m51 158 5-10 5 10m-5-10v24m441 95 5-10 5 10m-5-10v24" stroke="var(--border)"/>
+  </g>
+</svg>
+</div>
 
 </div>
 
@@ -198,7 +244,7 @@ Run queries, explore tables and execute scripts from your terminal.
 <div class="ll-console__panel" role="tabpanel" id="console-panel-join" aria-labelledby="console-tab-join">
 <div class="ll-console__toolbar"><span class="ll-console__scope"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>tpch <span>/</span> sf1</span>
 <button class="ll-console__copy" type="button" data-console-copy aria-label="Copy join tables SQL">Copy SQL</button>
-<button class="md-button md-button--primary ll-console__run" type="button" data-console-run aria-label="Run join tables demo" title="Show the preloaded example results"><span class="ll-button-face"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 14 8-14 8Z" fill="currentColor" stroke="none"/></svg><span data-console-run-label>Run</span></span></button>
+<button class="md-button md-button--primary ll-console__run" type="button" data-console-run aria-label="Run join tables demo" title="Show the preloaded example results"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 14 8-14 8Z" fill="currentColor" stroke="none"/></svg><span data-console-run-label>Run</span></button>
 </div>
 <div class="ll-console__editor">
 <div class="ll-console__lines" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div>
@@ -231,7 +277,7 @@ Run queries, explore tables and execute scripts from your terminal.
 <div class="ll-console__panel" role="tabpanel" id="console-panel-regions" aria-labelledby="console-tab-regions" hidden>
 <div class="ll-console__toolbar"><span class="ll-console__scope"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>tpch <span>/</span> sf1</span>
 <button class="ll-console__copy" type="button" data-console-copy aria-label="Copy browse regions SQL">Copy SQL</button>
-<button class="md-button md-button--primary ll-console__run" type="button" data-console-run aria-label="Run browse regions demo" title="Show the preloaded example results"><span class="ll-button-face"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 14 8-14 8Z" fill="currentColor" stroke="none"/></svg><span data-console-run-label>Run</span></span></button>
+<button class="md-button md-button--primary ll-console__run" type="button" data-console-run aria-label="Run browse regions demo" title="Show the preloaded example results"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 14 8-14 8Z" fill="currentColor" stroke="none"/></svg><span data-console-run-label>Run</span></button>
 </div>
 <div class="ll-console__editor">
 <div class="ll-console__lines" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
@@ -257,7 +303,7 @@ Run queries, explore tables and execute scripts from your terminal.
 <div class="ll-console__panel" role="tabpanel" id="console-panel-counts" aria-labelledby="console-tab-counts" hidden>
 <div class="ll-console__toolbar"><span class="ll-console__scope"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>tpch <span>/</span> sf1</span>
 <button class="ll-console__copy" type="button" data-console-copy aria-label="Copy count nations SQL">Copy SQL</button>
-<button class="md-button md-button--primary ll-console__run" type="button" data-console-run aria-label="Run count nations demo" title="Show the preloaded example results"><span class="ll-button-face"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 14 8-14 8Z" fill="currentColor" stroke="none"/></svg><span data-console-run-label>Run</span></span></button>
+<button class="md-button md-button--primary ll-console__run" type="button" data-console-run aria-label="Run count nations demo" title="Show the preloaded example results"><svg class="ll-console__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 14 8-14 8Z" fill="currentColor" stroke="none"/></svg><span data-console-run-label>Run</span></button>
 </div>
 <div class="ll-console__editor">
 <div class="ll-console__lines" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
@@ -371,9 +417,6 @@ Run queries, explore tables and execute scripts from your terminal.
 <span class="ll-t-box">╰─────────────────┴─────────┴───────────╯</span>
 <span class="ll-t-dim">5 row(s) fetched. </span>
 <span class="ll-t-dim">Elapsed 2.184 seconds.</span>
-<span class="ll-t-gap"></span>
-<span class="ll-t-p">sql&gt; </span><span class="ll-t-kw">select</span> * <span class="ll-t-kw">from</span> lineitm <span class="ll-t-kw">limit</span> 5;
-<span class="ll-t-err">Error during planning: table &#x27;glue_catalog.tpch_sf300.lineitm&#x27; not found</span>
 <span class="ll-t-gap"></span>
 <span class="ll-t-p">sql&gt; </span><span class="ll-t-kw">quit</span>;
 <span class="ll-t-dim">Goodbye!</span></pre>
