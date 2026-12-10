@@ -1,17 +1,22 @@
 use super::ExtendedSessionContext;
 use crate::catalog::{CreateTableOutcome, CreateTableRequest, CreateTableSchema};
+use crate::table_format::paimon::is_paimon_system_field;
 use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::catalog::TableProvider;
 use datafusion::common::{
-    ResolvedTableReference, Result, SchemaReference, not_impl_err, plan_datafusion_err, plan_err,
+    Column, ResolvedTableReference, Result, ScalarValue, SchemaReference, TableReference,
+    not_impl_err, plan_datafusion_err, plan_err,
 };
 use datafusion::dataframe::DataFrame;
-use datafusion::logical_expr::sqlparser::ast::helpers::attached_token::AttachedToken;
+use datafusion::datasource::provider_as_source;
+use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::sqlparser::ast::{
-    CreateTable, CreateTableLikeKind, Expr, HiveIOFormat, Ident, Insert, ObjectName, ObjectType,
-    SchemaName, SqlOption, Statement, TableObject, Value,
+    CreateTable, CreateTableLikeKind, Expr, HiveIOFormat, ObjectName, ObjectType, SchemaName,
+    SqlOption, Statement, Value,
 };
-use datafusion::logical_expr::{LogicalPlan, LogicalPlanBuilder};
+use datafusion::logical_expr::{
+    Expr as LogicalExpr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, lit,
+};
 use datafusion::sql::planner::{IdentNormalizer, object_name_to_table_reference};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -80,17 +85,31 @@ impl ExtendedSessionContext {
             return not_impl_err!("CTAS and LIKE do not support REPLACE, TEMPORARY or LOCATION");
         }
 
-        let schema = if let Some(query) = &query {
+        let (schema, write_input) = if let Some(query) = query {
             let plan = self
-                .plan_statement(Box::new(Statement::Query(query.clone())))
+                .plan_statement(Box::new(Statement::Query(query)))
                 .await?;
             if matches!(plan, LogicalPlan::Ddl(_)) {
                 return not_impl_err!("CTAS does not support SELECT INTO");
             }
             // Analyze types and validate the query before creating a persistent table.
             let plan = self.session_context.state().optimize(&plan)?;
+            let columns = plan
+                .schema()
+                .iter()
+                .filter(|(_, field)| !is_paimon_system_field(field))
+                .map(|column| LogicalExpr::Column(Column::from(column)))
+                .collect::<Vec<_>>();
+            if columns.is_empty() {
+                return plan_err!("CTAS requires at least one output column");
+            }
+            let plan = if columns.len() < plan.schema().fields().len() {
+                LogicalPlanBuilder::from(plan).project(columns)?.build()?
+            } else {
+                plan
+            };
             let schema = derived_table_schema(plan.schema().as_arrow())?;
-            CreateTableSchema::Derived(schema)
+            (CreateTableSchema::Derived(schema), Some(plan))
         } else if let Some(like) = like {
             let CreateTableLikeKind::Plain(like) = like else {
                 return not_impl_err!("Use CREATE TABLE target LIKE source");
@@ -102,9 +121,12 @@ impl ExtendedSessionContext {
             }
             let source = self.resolve_ddl_table_name(&like.name)?;
             let source = self.get_table_provider(&source).await?;
-            CreateTableSchema::Derived(derived_table_schema(source.schema().as_ref())?)
+            (
+                CreateTableSchema::Derived(derived_table_schema(source.schema().as_ref())?),
+                None,
+            )
         } else {
-            CreateTableSchema::Declared
+            (CreateTableSchema::Declared, None)
         };
         let outcome = provider
             .create_table(&CreateTableRequest {
@@ -116,43 +138,40 @@ impl ExtendedSessionContext {
             })
             .await?;
         if outcome == CreateTableOutcome::Created
-            && let Some(query) = query
+            && let Some(input) = write_input
         {
-            // Replan the original query as a regular INSERT so DataFusion owns
-            // column validation, casts and aliases. Only this plan executes data.
-            let insert = Statement::Insert(Insert {
-                insert_token: AttachedToken::empty(),
-                optimizer_hints: vec![],
-                or: None,
-                ignore: false,
-                into: true,
-                table: TableObject::TableName(ObjectName::from(vec![
-                    Ident::with_quote('`', name.catalog.as_ref()),
-                    Ident::with_quote('`', name.schema.as_ref()),
-                    Ident::with_quote('`', name.table.as_ref()),
-                ])),
-                table_alias: None,
-                columns: vec![],
-                overwrite: false,
-                source: Some(query),
-                assignments: vec![],
-                partitioned: None,
-                after_columns: vec![],
-                has_table_keyword: false,
-                on: None,
-                returning: None,
-                output: None,
-                replace_into: false,
-                priority: None,
-                insert_alias: None,
-                settings: None,
-                format_clause: None,
-                multi_table_insert_type: None,
-                multi_table_into_clauses: vec![],
-                multi_table_when_clauses: vec![],
-                multi_table_else_clause: None,
-            });
-            let insert = self.plan_statement(Box::new(insert)).await?;
+            let target = self.get_table_provider(&name).await?;
+            let input_schema = input.schema();
+            // Match a named INSERT by mapping the projected columns to the
+            // target schema and leaving system fields for the sink to assign.
+            let values = target
+                .schema()
+                .fields()
+                .iter()
+                .map(|field| {
+                    let value = if is_paimon_system_field(field) {
+                        lit(ScalarValue::Null)
+                    } else {
+                        let index = input_schema
+                            .index_of_column_by_name(None, field.name())
+                            .ok_or_else(|| {
+                                plan_datafusion_err!("CTAS input has no column {}", field.name())
+                            })?;
+                        LogicalExpr::Column(Column::from(input_schema.qualified_field(index)))
+                    };
+                    Ok(value
+                        .cast_to(field.data_type(), input_schema)?
+                        .alias(field.name()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let input = LogicalPlanBuilder::from(input).project(values)?.build()?;
+            let insert = LogicalPlanBuilder::insert_into(
+                input,
+                TableReference::full(name.catalog, name.schema, name.table),
+                provider_as_source(target),
+                InsertOp::Append,
+            )?
+            .build()?;
             // Collect only the sink's row count; query batches stream into the sink.
             // A failure leaves the newly created table in place.
             self.session_context
@@ -454,7 +473,7 @@ mod tests {
         session
             .sql(
                 "CREATE TABLE destination.db.`Table.Name` AS
-                  WITH selected AS (SELECT id AS `Kept` FROM seed WHERE id = 1)
+                  WITH selected AS (SELECT id AS `Kept`, id + 1 AS `_ROW_ID` FROM seed WHERE id = 1)
                   SELECT * FROM selected",
             )
             .await?;
@@ -464,6 +483,7 @@ mod tests {
             .collect()
             .await?;
         assert_eq!(copied[0].schema().field(0).name(), "Kept");
+        assert_eq!(copied[0].schema().field(1).name(), "_ROW_ID");
         assert_eq!(copied.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
 
         session

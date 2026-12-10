@@ -6,7 +6,7 @@ use datafusion::error::DataFusionError;
 use datafusion::logical_expr::sqlparser::keywords::Keyword;
 use datafusion::logical_expr::sqlparser::parser::{Parser, ParserError};
 use datafusion::logical_expr::sqlparser::tokenizer::{Token, TokenWithSpan, Tokenizer};
-use sqlparser::ast::{ObjectName, ShowStatementFilter, Statement};
+use sqlparser::ast::{Expr, ObjectName, ShowStatementFilter, Statement};
 use sqlparser::dialect::{DatabricksDialect, Dialect};
 use std::any::TypeId;
 use std::collections::VecDeque;
@@ -92,6 +92,36 @@ impl Dialect for LakeletDialect {
 
     fn supports_values_as_table_factor(&self) -> bool {
         true
+    }
+
+    fn parse_infix(
+        &self,
+        parser: &mut Parser,
+        left: &Expr,
+        precedence: u8,
+    ) -> Option<std::result::Result<Expr, ParserError>> {
+        // sqlparser 0.62 parses the right operand at the lowest precedence.
+        // Use the precedence of IS so AND and OR bind outside the predicate.
+        if parser.parse_keywords(&[Keyword::IS, Keyword::DISTINCT, Keyword::FROM]) {
+            Some(
+                parser
+                    .parse_subexpr(precedence)
+                    .map(|right| Expr::IsDistinctFrom(Box::new(left.clone()), Box::new(right))),
+            )
+        } else if parser.parse_keywords(&[
+            Keyword::IS,
+            Keyword::NOT,
+            Keyword::DISTINCT,
+            Keyword::FROM,
+        ]) {
+            Some(
+                parser
+                    .parse_subexpr(precedence)
+                    .map(|right| Expr::IsNotDistinctFrom(Box::new(left.clone()), Box::new(right))),
+            )
+        } else {
+            None
+        }
     }
 }
 
