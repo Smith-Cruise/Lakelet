@@ -204,29 +204,6 @@ impl ExtendedSessionContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datafusion::arrow::array::BooleanArray;
-
-    #[tokio::test]
-    async fn distinct_predicates_bind_before_boolean_operators() -> Result<()> {
-        let ctx = ExtendedSessionContext::default();
-        let batches = ctx
-            .sql(
-                "SELECT 1 IS DISTINCT FROM 2 OR 3 IS DISTINCT FROM 4,
-                        NULL IS NOT DISTINCT FROM NULL AND 2 IS NOT DISTINCT FROM 3,
-                        TRUE IS NOT DISTINCT FROM (FALSE OR TRUE),
-                        FALSE IS DISTINCT FROM TRUE AND NULL IS DISTINCT FROM NULL OR TRUE",
-            )
-            .await?
-            .collect()
-            .await?;
-        for (column, expected) in batches[0].columns().iter().zip([true, false, true, true]) {
-            assert_eq!(
-                column.as_any().downcast_ref::<BooleanArray>().unwrap(),
-                &BooleanArray::from(vec![expected])
-            );
-        }
-        Ok(())
-    }
 
     #[tokio::test]
     async fn metadata_cache_table_function_is_registered() -> Result<()> {

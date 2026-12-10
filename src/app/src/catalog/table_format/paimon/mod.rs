@@ -11,7 +11,6 @@ use paimon::catalog::Identifier;
 use paimon::io::FileIO;
 use paimon::table::{SchemaManager, Table};
 use paimon_datafusion::{BlobReaderRegistry, PaimonSchemaProvider, PaimonTableProvider};
-pub(crate) use paimon_table_provider::is_paimon_system_field;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 

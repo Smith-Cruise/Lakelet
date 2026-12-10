@@ -100,6 +100,8 @@ impl Dialect for LakeletDialect {
         left: &Expr,
         precedence: u8,
     ) -> Option<std::result::Result<Expr, ParserError>> {
+        // TODO: Remove this workaround once sqlparser is upgraded to 0.63+
+        // (fixed upstream in apache/datafusion-sqlparser-rs#2207).
         // sqlparser 0.62 parses the right operand at the lowest precedence.
         // Use the precedence of IS so AND and OR bind outside the predicate.
         if parser.parse_keywords(&[Keyword::IS, Keyword::DISTINCT, Keyword::FROM]) {

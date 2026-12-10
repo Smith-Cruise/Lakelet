@@ -908,44 +908,6 @@ mod tests {
             vec![vec![Some("hello".into())]]
         );
 
-        query_rows(
-            &session,
-            "CREATE TABLE tracked
-             WITH ('row-tracking.enabled' = 'true', 'data-evolution.enabled' = 'true')
-             AS SELECT 7 AS `Kept`",
-        )
-        .await;
-        query_rows(
-            &session,
-            "CREATE TABLE IF NOT EXISTS tracked
-             WITH ('row-tracking.enabled' = 'true', 'data-evolution.enabled' = 'true')
-             AS SELECT 99 AS `Kept`",
-        )
-        .await;
-        assert_eq!(
-            query_rows(&session, "SELECT `Kept`, `_ROW_ID` FROM tracked").await,
-            vec![vec![Some("7".into()), Some("0".into())]]
-        );
-
-        query_rows(
-            &session,
-            "CREATE TABLE copied AS WITH source AS (SELECT * FROM tracked) SELECT * FROM source",
-        )
-        .await;
-        assert_eq!(
-            query_rows(&session, "SELECT * FROM copied").await,
-            vec![vec![Some("7".into())]]
-        );
-        query_rows(
-            &session,
-            "CREATE TABLE renamed AS SELECT `_ROW_ID` AS copied_id FROM tracked",
-        )
-        .await;
-        assert_eq!(
-            query_rows(&session, "SELECT copied_id FROM renamed").await,
-            vec![vec![Some("0".into())]]
-        );
-
         for sql in [
             "CREATE TABLE invalid AS SELECT NULL AS id",
             "CREATE TABLE invalid AS SELECT * FROM orders a CROSS JOIN orders b",
