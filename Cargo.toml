@@ -28,7 +28,7 @@ tonic-web = "0.14.6"
 axum = { version = "0.8", default-features = false }
 # embed web resources in lakelet binary
 rust-embed = { version = "8.12", features = ["mime-guess"] }
-tokio = { version = "1.52.1", features = ["rt-multi-thread", "tracing", "rt", "signal", "sync"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "tracing", "rt", "signal", "sync"] }
 console-subscriber = "0.5.0"
 serde = { version = "1.0.228", features = ["derive"] }
 typetag = "0.2"
