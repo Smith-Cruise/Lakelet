@@ -60,9 +60,8 @@ PARTITIONED BY (order_day);
 
 ### Paimon
 
-Use `WITH ('key' = 'value', ...)` to set Paimon table properties. Lakelet uses
-`WITH` rather than `TBLPROPERTIES`, and passes properties through directly to
-Paimon. This example creates a primary-key table with two fixed buckets and
+Use `WITH ('key' = 'value', ...)` to set Paimon table properties.
+This example creates a primary-key table with two fixed buckets and
 Parquet data files.
 
 ```sql
