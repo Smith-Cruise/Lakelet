@@ -118,6 +118,9 @@
 .lk-run-gutter .cm-gutterElement { padding: 0; }
 .lk-run-mark { width: 3px; height: 100%; margin-left: 3px; background: var(--ring); }
 .ag-cell.lk-null { color: var(--muted-foreground); font-style: italic; }
+.ag-cell.ag-cell-focus { outline: 2px solid var(--ring) !important; outline-offset: -2px; border-color: transparent !important; }
+.lk-cell-expand { display: none; }
+.ag-cell:hover .lk-cell-expand, .ag-cell.ag-cell-focus .lk-cell-expand { display: inline-flex; }
 .cm-content:focus-visible { outline: none; }
 
 [data-slot="button"]:focus-visible, [data-slot="dropdown-menu-trigger"]:focus-visible,

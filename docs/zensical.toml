@@ -77,7 +77,12 @@ Catalogs = ["catalogs/*.md"]
 "Table Formats" = ["table-formats/*.md"]
 SQL = ["sql/*.md"]
 
-# Neobrutalism light and dark modes; extra.css supplies the shared design tokens.
+# Neobrutalism system, light and dark modes; extra.css supplies the shared design tokens.
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
@@ -88,7 +93,7 @@ toggle.name = "Switch to dark mode"
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
-toggle.name = "Switch to light mode"
+toggle.name = "Switch to system preference"
 
 [project.markdown_extensions.admonition]
 [project.markdown_extensions.attr_list]

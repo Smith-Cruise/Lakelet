@@ -1,8 +1,9 @@
 import { useCallback, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Group, Panel, Separator } from "react-resizable-panels";
+import { Group, Panel } from "react-resizable-panels";
 import { TopBar } from "./components/TopBar";
 import { CatalogTree } from "./components/CatalogTree";
+import { Gutter } from "./components/Gutter";
 import { SqlEditor } from "./components/SqlEditor";
 import { ResultPanel } from "./components/ResultPanel";
 import { StatusBar } from "./components/StatusBar";
@@ -10,18 +11,6 @@ import { describeError, listCatalogs, runQuery, ROW_LIMIT } from "./flight/clien
 import { buildResultSet } from "./lib/result";
 import { qualifiedName } from "./lib/sql";
 import { useApp } from "./store";
-
-/** A hairline between panels with an 8px grab area; it goes full ink while hovered or dragged. */
-function Gutter({ direction }: { direction: "horizontal" | "vertical" }) {
-  const horizontal = direction === "horizontal";
-  return (
-    <Separator
-      className={`group relative outline-none ${horizontal ? "w-px" : "h-px"} bg-divider data-[separator=active]:bg-ring data-[separator=hover]:bg-ring`}
-    >
-      <div className={`absolute ${horizontal ? "inset-y-0 -left-1 w-2" : "inset-x-0 -top-1 h-2"}`} />
-    </Separator>
-  );
-}
 
 export function App() {
   const queryClient = useQueryClient();

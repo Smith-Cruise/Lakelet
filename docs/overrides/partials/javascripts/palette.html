@@ -1,0 +1,31 @@
+<script>
+  (function () {
+    var inputs = document.querySelectorAll("input[name='__palette']")
+    var palette = __md_get("__palette")
+    if (palette && palette.color) {
+      var expected = inputs[palette.index]
+      if (!expected || expected.getAttribute("data-md-color-media") !== palette.color.media) {
+        palette = null
+        __md_set("__palette", null)
+      }
+    }
+    var color = palette && palette.color ? Object.assign({}, palette.color) : { media: "(prefers-color-scheme)" }
+    if (color.media === "(prefers-color-scheme)") {
+      var light = matchMedia("(prefers-color-scheme: light)").matches
+      var input = document.querySelector(
+        light
+          ? "[data-md-color-media='(prefers-color-scheme: light)']"
+          : "[data-md-color-media='(prefers-color-scheme: dark)']"
+      )
+      if (input) {
+        color.media = input.getAttribute("data-md-color-media")
+        color.scheme = input.getAttribute("data-md-color-scheme")
+        color.primary = input.getAttribute("data-md-color-primary")
+        color.accent = input.getAttribute("data-md-color-accent")
+      }
+    }
+    for (var [key, value] of Object.entries(color)) {
+      if (value) document.body.setAttribute("data-md-color-" + key, value)
+    }
+  })()
+</script>
