@@ -17,6 +17,7 @@ use crate::catalog::iceberg::rest::IcebergRestCatalog;
 use crate::catalog::internal::InternalCatalog;
 use crate::catalog::paimon_fs::PaimonFSCatalog;
 use async_trait::async_trait;
+pub(crate) use common::full_text_search::{FULL_TEXT_SCORE_COLUMN, FullTextSearchRequest};
 pub(crate) use common::table_definition_builder::TableDefinitionBuilder;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::catalog::{AsyncCatalogProvider, AsyncCatalogProviderList};

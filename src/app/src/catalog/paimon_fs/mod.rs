@@ -34,16 +34,6 @@ fn to_datafusion_error(error: paimon::Error) -> DataFusionError {
     DataFusionError::External(Box::new(error))
 }
 
-/// Paimon filesystem catalog layout: warehouse/<db>.db/<table>.
-fn table_location(warehouse: &str, schema_name: &str, table_name: &str) -> String {
-    format!(
-        "{}/{}.db/{}",
-        warehouse.trim_end_matches('/'),
-        schema_name,
-        table_name
-    )
-}
-
 pub struct PaimonFSCatalog {
     lakelet_context: Arc<LakeletContext>,
     config: Arc<PaimonFSCatalogConfig>,
@@ -219,9 +209,13 @@ impl LakeletCatalogProvider for PaimonFSCatalog {
 #[async_trait]
 impl AsyncCatalogProvider for PaimonFSCatalog {
     async fn schema(&self, schema_name: &str) -> Result<Option<Arc<dyn AsyncSchemaProvider>>> {
+        if !self.schema_exist(schema_name).await? {
+            return Ok(None);
+        }
         Ok(Some(Arc::new(PaimonFSSchema::new(
             self.lakelet_context.clone(),
-            self.config.clone(),
+            self.inner_catalog.clone(),
+            &self.config.name,
             schema_name,
         ))))
     }
@@ -229,19 +223,22 @@ impl AsyncCatalogProvider for PaimonFSCatalog {
 
 struct PaimonFSSchema {
     _lakelet_context: Arc<LakeletContext>,
-    config: Arc<PaimonFSCatalogConfig>,
+    inner_catalog: Arc<FileSystemCatalog>,
+    catalog_name: String,
     schema_name: String,
 }
 
 impl PaimonFSSchema {
     pub fn new(
         lakelet_context: Arc<LakeletContext>,
-        config: Arc<PaimonFSCatalogConfig>,
+        inner_catalog: Arc<FileSystemCatalog>,
+        catalog_name: &str,
         schema_name: &str,
     ) -> Self {
         Self {
             _lakelet_context: lakelet_context,
-            config,
+            inner_catalog,
+            catalog_name: catalog_name.to_string(),
             schema_name: schema_name.to_string(),
         }
     }
@@ -251,19 +248,28 @@ impl PaimonFSSchema {
 impl AsyncSchemaProvider for PaimonFSSchema {
     async fn table(&self, tbl_name: &str) -> Result<Option<Arc<dyn TableProvider>>> {
         let (table_name, metadata_table_type) = parse_table_reference(tbl_name)?;
+        let inner_table = match self
+            .inner_catalog
+            .get_table(&Identifier::new(&self.schema_name, &table_name))
+            .await
+        {
+            Ok(table) => table,
+            Err(paimon::Error::TableNotExist { .. } | paimon::Error::DatabaseNotExist { .. }) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(to_datafusion_error(error)),
+        };
 
-        let table_location = table_location(&self.config.warehouse, &self.schema_name, &table_name);
         let table_reference = ResolvedTableReference {
-            catalog: self.config.name.as_str().into(),
+            catalog: self.catalog_name.as_str().into(),
             schema: self.schema_name.as_str().into(),
             table: table_name.as_str().into(),
         };
 
-        let provider = PaimonTableProviderFactory::try_create_table_provider(
+        let provider = PaimonTableProviderFactory::try_create_from_table(
             table_reference,
-            table_location,
+            inner_table,
             metadata_table_type,
-            self.config.storage.clone(),
         )
         .await?;
         Ok(Some(provider))
@@ -336,18 +342,6 @@ mod tests {
         "#,
         );
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_table_location() {
-        assert_eq!(
-            table_location("s3://bucket/warehouse", "db1", "t1"),
-            "s3://bucket/warehouse/db1.db/t1"
-        );
-        assert_eq!(
-            table_location("s3://bucket/warehouse/", "db1", "t1"),
-            "s3://bucket/warehouse/db1.db/t1"
-        );
     }
 
     #[tokio::test]
@@ -511,12 +505,12 @@ mod tests {
             storage: Storage::default(),
         });
         let lakelet_context = Arc::new(LakeletContext::default());
-        let catalog = PaimonFSCatalog::try_new(lakelet_context.clone(), config).unwrap();
+        let catalog = Arc::new(PaimonFSCatalog::try_new(lakelet_context.clone(), config).unwrap());
         let session = ExtendedSessionContext::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (
                     "paimon_fs_1".into(),
-                    Arc::new(catalog) as Arc<dyn LakeletCatalogProvider>,
+                    catalog.clone() as Arc<dyn LakeletCatalogProvider>,
                 ),
             ]))),
             lakelet_context,
@@ -528,6 +522,34 @@ mod tests {
 
         let rows = query_rows(&session, "SELECT snapshot_id FROM orders$snapshots").await;
         assert_eq!(rows.len(), 1);
+
+        // Missing schemas and tables must resolve to `Ok(None)` so DataFusion
+        // reports planning errors instead of catalog IO errors.
+        assert!(catalog.schema("missing_db").await.unwrap().is_none());
+        let db1 = catalog.schema("db1").await.unwrap().unwrap();
+        assert!(db1.table("missing_tbl").await.unwrap().is_none());
+        assert!(db1.table("missing_tbl$snapshots").await.unwrap().is_none());
+
+        for (sql, expected) in [
+            ("SELECT * FROM paimon_fs_1.missing_db.orders", "not found"),
+            ("SELECT * FROM missing_tbl", "not found"),
+            ("SELECT * FROM missing_tbl$snapshots", "not found"),
+            (
+                "SHOW CREATE TABLE paimon_fs_1.missing_db.orders",
+                "unknown schema",
+            ),
+            ("SHOW CREATE TABLE missing_tbl", "not found"),
+        ] {
+            let err = session.sql(sql).await.unwrap_err();
+            assert!(
+                matches!(err.find_root(), DataFusionError::Plan(_))
+                    && err.to_string().contains(expected),
+                "expected Plan error containing `{expected}` for `{sql}`, got: {err}"
+            );
+        }
+
+        let cache_rows = query_rows(&session, "SELECT path, hits FROM metadata_cache()").await;
+        assert!(cache_rows.is_empty());
     }
 
     #[tokio::test]

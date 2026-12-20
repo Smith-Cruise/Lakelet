@@ -43,6 +43,10 @@ impl LakeletPaimonTableProvider {
             table_definition,
         })
     }
+
+    pub(super) fn inner_provider(&self) -> &PaimonTableProvider {
+        &self.inner_provider
+    }
 }
 
 #[async_trait]

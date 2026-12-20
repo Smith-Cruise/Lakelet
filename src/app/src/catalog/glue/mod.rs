@@ -121,6 +121,9 @@ impl GlueCatalog {
 #[async_trait]
 impl AsyncCatalogProvider for GlueCatalog {
     async fn schema(&self, schema_name: &str) -> Result<Option<Arc<dyn AsyncSchemaProvider>>> {
+        if !self.schema_exist(schema_name).await? {
+            return Ok(None);
+        }
         let glue_client = self.client().await;
         Ok(Some(Arc::new(GlueSchema::new(
             glue_client,

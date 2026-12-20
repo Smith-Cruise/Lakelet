@@ -1,5 +1,6 @@
 mod ddl;
 mod describe;
+mod full_text_search;
 mod procedure;
 mod show;
 mod r#use;
@@ -21,6 +22,7 @@ use datafusion::logical_expr::{ExplainFormat, LogicalPlan};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DataFusionStatement;
 use datafusion_cli::functions::MetadataCacheFunc;
+use full_text_search::{FULL_TEXT_SEARCH_UDTF_NAME, FullTextSearchTableFunction};
 use std::sync::Arc;
 
 pub struct ExtendedSessionContext {
@@ -72,6 +74,10 @@ impl ExtendedSessionContext {
             Arc::new(MetadataCacheFunc::new(
                 session_context.runtime_env().cache_manager.clone(),
             )),
+        );
+        session_context.register_udtf(
+            FULL_TEXT_SEARCH_UDTF_NAME,
+            Arc::new(FullTextSearchTableFunction),
         );
         Self {
             catalog_provider_list,
@@ -163,12 +169,21 @@ impl ExtendedSessionContext {
     }
 
     /// Resolve table references and use the same SQL planner for user and internal statements.
-    async fn plan_statement(&self, statement: Box<Statement>) -> Result<LogicalPlan> {
+    async fn plan_statement(&self, mut statement: Box<Statement>) -> Result<LogicalPlan> {
+        let enable_ident_normalization = self
+            .session_context
+            .state()
+            .config_options()
+            .sql_parser
+            .enable_ident_normalization;
+        let search_references =
+            full_text_search::preprocess_statement(&mut statement, enable_ident_normalization)?;
         let statement = DataFusionStatement::Statement(statement);
-        let references = self
+        let mut references = self
             .session_context
             .state()
             .resolve_table_references(&statement)?;
+        references.extend(search_references);
         self.resolve_tables(&references).await?;
 
         // Use fresh state so planning sees the catalogs registered above.

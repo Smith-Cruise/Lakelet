@@ -1,8 +1,11 @@
+mod full_text_search;
 mod paimon_table_provider;
 mod single_table_catalog;
 
+pub(crate) use full_text_search::PaimonFullTextSearchTableProvider;
+pub(crate) use paimon_table_provider::LakeletPaimonTableProvider;
+
 use crate::table_format::metadata_table::MetadataTableType;
-use crate::table_format::paimon::paimon_table_provider::LakeletPaimonTableProvider;
 use crate::table_format::paimon::single_table_catalog::SingleTablePaimonCatalog;
 use datafusion::catalog::{SchemaProvider, TableProvider};
 use datafusion::common::{DataFusionError, ResolvedTableReference, Result};
@@ -44,10 +47,19 @@ impl PaimonTableProviderFactory {
             (*schema).clone(),
             None,
         );
+        Self::try_create_from_table(table_reference, inner_table, metadata_table_type).await
+    }
+
+    pub async fn try_create_from_table(
+        table_reference: ResolvedTableReference,
+        inner_table: Table,
+        metadata_table_type: Option<MetadataTableType>,
+    ) -> Result<Arc<dyn TableProvider>> {
         if let Some(metadata_table_type) = metadata_table_type {
             return Self::try_create_metadata_table_provider(inner_table, metadata_table_type)
                 .await;
         }
+        let table_location = inner_table.location().to_string();
         let inner_provider = PaimonTableProvider::try_new(inner_table)?;
         let provider =
             LakeletPaimonTableProvider::try_new(table_reference, table_location, inner_provider)?;
