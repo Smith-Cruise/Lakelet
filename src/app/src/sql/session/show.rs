@@ -117,7 +117,7 @@ impl ExtendedSessionContext {
             .default_catalog
             .clone();
         let catalog_name = Self::resolve_show_scope(show_options, "SHOW SCHEMAS", 1)?
-            .map_or_else(|| default_catalog, |parts| parts[0].clone());
+            .map_or(default_catalog, |parts| parts[0].clone());
 
         let Some(catalog) = self.catalog_provider_list.get_catalog(&catalog_name) else {
             return Err(DataFusionError::Plan(format!(

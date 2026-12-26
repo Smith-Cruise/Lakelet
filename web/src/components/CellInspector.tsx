@@ -16,29 +16,125 @@ interface CellInspectorProps {
   onClose: () => void;
 }
 
+/**
+ * Pretty-print a JSON object or array with 2-space indentation while preserving
+ * every string and number token verbatim (avoiding IEEE-754 double precision
+ * loss on 64-bit integers and high-precision decimals).
+ */
+function formatLosslessJson(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  let out = "";
+  let depth = 0;
+  let i = 0;
+  const len = trimmed.length;
+
+  const skipWhitespace = (from: number): number => {
+    let idx = from;
+    while (idx < len) {
+      const ch = trimmed[idx];
+      if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") {
+        break;
+      }
+      idx += 1;
+    }
+    return idx;
+  };
+
+  while (i < len) {
+    const ch = trimmed[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      const start = i;
+      i += 1;
+      while (i < len) {
+        if (trimmed[i] === "\\") {
+          i += 2;
+        } else if (trimmed[i] === '"') {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      out += trimmed.slice(start, i);
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      const close = ch === "{" ? "}" : "]";
+      const next = skipWhitespace(i + 1);
+      if (trimmed[next] === close) {
+        out += ch + close;
+        i = next + 1;
+      } else {
+        depth += 1;
+        out += `${ch}\n${"  ".repeat(depth)}`;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      depth -= 1;
+      out += `\n${"  ".repeat(depth)}${ch}`;
+      i += 1;
+      continue;
+    }
+    if (ch === ",") {
+      out += `,\n${"  ".repeat(depth)}`;
+      i += 1;
+      continue;
+    }
+    if (ch === ":") {
+      out += ": ";
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < len) {
+      const c = trimmed[i];
+      if (
+        c === " " ||
+        c === "\t" ||
+        c === "\n" ||
+        c === "\r" ||
+        c === "," ||
+        c === "}" ||
+        c === "]" ||
+        c === ":"
+      ) {
+        break;
+      }
+      i += 1;
+    }
+    out += trimmed.slice(start, i);
+  }
+
+  return out;
+}
+
 export function CellInspector({ cell, onClose }: CellInspectorProps) {
   const [pretty, setPretty] = useState(true);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const formattedJson = useMemo(() => {
-    if (cell.value === null) {
-      return null;
-    }
-    const trimmed = cell.value.trim();
-    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-      return null;
-    }
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed === "object" && parsed !== null) {
-        return JSON.stringify(parsed, null, 2);
-      }
-    } catch {
-      // Not valid JSON; render raw text as-is.
-    }
-    return null;
-  }, [cell.value]);
+  const formattedJson = useMemo(
+    () => (cell.value === null ? null : formatLosslessJson(cell.value)),
+    [cell.value],
+  );
 
   useEffect(() => {
     setCopied(false);
