@@ -1,28 +1,26 @@
-use super::{LakeletPaimonTableProvider, to_datafusion_error};
-use crate::catalog::{FULL_TEXT_SCORE_COLUMN, FullTextSearchRequest};
+use super::super::{LakeletPaimonTableProvider, to_datafusion_error};
+use super::global_index_utils::{
+    build_ranked_search_plan, build_ranked_search_schema, materialize_global_index_result,
+};
+use crate::catalog::FullTextSearchRequest;
 use async_trait::async_trait;
-use datafusion::arrow::array::{ArrayRef, Float32Array, RecordBatch, RecordBatchOptions};
-use datafusion::arrow::compute::{SortOptions, cast};
-use datafusion::arrow::datatypes::{DataType as ArrowDataType, Field, Schema, SchemaRef};
+use datafusion::arrow::array::RecordBatch;
+use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::catalog::{Session, TableProvider};
-use datafusion::common::{DataFusionError, Result, internal_err, plan_err, project_schema};
+use datafusion::common::{DataFusionError, Result, plan_err};
 use datafusion::datasource::TableType;
 use datafusion::execution::{SendableRecordBatchStream, TaskContext};
 use datafusion::logical_expr::Expr;
-use datafusion::physical_expr::expressions::Column as PhysicalColumn;
-use datafusion::physical_expr::{LexOrdering, PhysicalSortExpr};
 use datafusion::physical_plan::ExecutionPlan;
-use datafusion::physical_plan::empty::EmptyExec;
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
-use datafusion::physical_plan::streaming::{PartitionStream, StreamingTableExec};
+use datafusion::physical_plan::streaming::PartitionStream;
 use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{TryStreamExt, stream};
 use paimon::spec::DataType;
 use paimon::table::Table;
 use std::sync::Arc;
 
-/// Score column emitted by Paimon's ranked global-index reads.
-const PAIMON_SEARCH_SCORE_COLUMN: &str = "__paimon_search_score";
+const FULL_TEXT_SEARCH_FN_NAME: &str = "full_text_search";
 
 #[derive(Debug)]
 pub(crate) struct PaimonFullTextSearchTableProvider {
@@ -46,7 +44,7 @@ impl PaimonFullTextSearchTableProvider {
             .find(|field| field.name() == request.column)
             .ok_or_else(|| {
                 DataFusionError::Plan(format!(
-                    "full_text_search: column '{}' does not exist",
+                    "{FULL_TEXT_SEARCH_FN_NAME}: column '{}' does not exist",
                     request.column
                 ))
             })?;
@@ -55,43 +53,13 @@ impl PaimonFullTextSearchTableProvider {
             DataType::Char(_) | DataType::VarChar(_)
         ) {
             return plan_err!(
-                "full_text_search: column '{}' must be a string column, got {}",
+                "{FULL_TEXT_SEARCH_FN_NAME}: column '{}' must be a string column, got {}",
                 request.column,
                 target_field.data_type()
             );
         }
 
-        // `PaimonTableProvider::schema()` appends `_ROW_ID` for data-evolution tables.
-        // Keep only the declared user fields and append the engine-neutral `_score` column.
-        let inner_schema = inner_provider.schema();
-        let user_field_count = table_fields.len();
-        if inner_schema.fields().len() < user_field_count {
-            return internal_err!(
-                "full_text_search: provider schema has fewer fields ({}) than table schema ({user_field_count})",
-                inner_schema.fields().len()
-            );
-        }
-        let user_fields = &inner_schema.fields()[..user_field_count];
-        if user_fields
-            .iter()
-            .any(|field| field.name() == FULL_TEXT_SCORE_COLUMN)
-        {
-            return plan_err!(
-                "full_text_search: table already contains reserved column '{FULL_TEXT_SCORE_COLUMN}'"
-            );
-        }
-
-        let mut fields = Vec::with_capacity(user_field_count + 1);
-        fields.extend(user_fields.iter().cloned());
-        fields.push(Arc::new(Field::new(
-            FULL_TEXT_SCORE_COLUMN,
-            ArrowDataType::Float32,
-            false,
-        )));
-        let schema = Arc::new(Schema::new_with_metadata(
-            fields,
-            inner_schema.metadata().clone(),
-        ));
+        let schema = build_ranked_search_schema(inner_provider, FULL_TEXT_SEARCH_FN_NAME)?;
 
         Ok(Self {
             table,
@@ -120,43 +88,15 @@ impl TableProvider for PaimonFullTextSearchTableProvider {
         _filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        let output_schema = project_schema(&self.schema, projection)?;
-        if limit == Some(0) {
-            return Ok(Arc::new(EmptyExec::new(output_schema)));
-        }
-
-        // Rows are emitted best-first. `_score` is non-nullable, so a single ordering
-        // satisfies `ORDER BY _score DESC` regardless of the NULLS FIRST/LAST option.
-        let ordering = output_schema
-            .index_of(FULL_TEXT_SCORE_COLUMN)
-            .ok()
-            .and_then(|score_idx| {
-                LexOrdering::new([PhysicalSortExpr::new(
-                    Arc::new(PhysicalColumn::new(FULL_TEXT_SCORE_COLUMN, score_idx)),
-                    SortOptions {
-                        descending: true,
-                        nulls_first: true,
-                    },
-                )])
-            });
-
-        let partition: Arc<dyn PartitionStream> = Arc::new(PaimonFullTextSearchPartition {
-            table: self.table.clone(),
-            column_name: self.column_name.clone(),
-            query: self.query.clone(),
-            limit: self.limit,
-            output_schema: Arc::clone(&output_schema),
-        });
-
-        // The outer `LIMIT` is enforced by `StreamingTableExec` itself.
-        Ok(Arc::new(StreamingTableExec::try_new(
-            output_schema,
-            vec![partition],
-            None,
-            ordering,
-            false,
-            limit,
-        )?))
+        build_ranked_search_plan(&self.schema, projection, limit, |output_schema| {
+            Arc::new(PaimonFullTextSearchPartition {
+                table: self.table.clone(),
+                column_name: self.column_name.clone(),
+                query: self.query.clone(),
+                limit: self.limit,
+                output_schema,
+            })
+        })
     }
 }
 
@@ -186,9 +126,7 @@ impl PartitionStream for PaimonFullTextSearchPartition {
 }
 
 impl PaimonFullTextSearchPartition {
-    /// Runs the search and returns ranked rows. Paimon's `GlobalIndexResult` reader
-    /// materializes both global row-ID hits (row-tracked tables) and primary-key
-    /// position hits in relevance order, with the score in `__paimon_search_score`.
+    /// Runs the search and returns ranked rows with the score in `_score`.
     async fn search(self) -> Result<BoxStream<'static, Result<RecordBatch>>> {
         let mut builder = self.table.new_full_text_search_builder();
         builder
@@ -196,73 +134,8 @@ impl PaimonFullTextSearchPartition {
             .with_query_text(&self.query)
             .with_limit(self.limit);
         let result = builder.execute().await.map_err(to_datafusion_error)?;
-
-        let output_schema = self.output_schema;
-        let user_columns: Vec<&str> = output_schema
-            .fields()
-            .iter()
-            .map(|field| field.name().as_str())
-            .filter(|name| *name != FULL_TEXT_SCORE_COLUMN)
-            .collect();
-
-        // No user columns requested (e.g. `COUNT(*)` or `SELECT _score`): the scores
-        // carried by the search result are enough, so skip reading data files.
-        if user_columns.is_empty() {
-            let scores: Vec<f32> = match result.row_ids() {
-                Ok(hits) => hits.scores.clone(),
-                Err(_) => result
-                    .positions()
-                    .map_err(to_datafusion_error)?
-                    .iter()
-                    .map(|position| position.score)
-                    .collect(),
-            };
-            let scores = RecordBatch::try_from_iter([(
-                PAIMON_SEARCH_SCORE_COLUMN,
-                Arc::new(Float32Array::from(scores)) as ArrayRef,
-            )])?;
-            let batch = to_output_batch(&scores, &output_schema);
-            return Ok(stream::once(async move { batch }).boxed());
-        }
-
-        let mut read_builder = result.new_read_builder();
-        read_builder.with_projection(&user_columns);
-        let batches = read_builder.read().await.map_err(to_datafusion_error)?;
-        Ok(batches
-            .map(move |batch| to_output_batch(&batch.map_err(to_datafusion_error)?, &output_schema))
-            .boxed())
+        materialize_global_index_result(result, self.output_schema, FULL_TEXT_SEARCH_FN_NAME).await
     }
-}
-
-/// Maps a Paimon search batch to the provider schema: renames the score column to
-/// `_score` and casts arrays whose type differs (e.g. `Utf8` vs `Utf8View`).
-fn to_output_batch(batch: &RecordBatch, output_schema: &SchemaRef) -> Result<RecordBatch> {
-    let columns = output_schema
-        .fields()
-        .iter()
-        .map(|field| -> Result<ArrayRef> {
-            let source_name = if field.name() == FULL_TEXT_SCORE_COLUMN {
-                PAIMON_SEARCH_SCORE_COLUMN
-            } else {
-                field.name().as_str()
-            };
-            let array = batch.column_by_name(source_name).ok_or_else(|| {
-                DataFusionError::Internal(format!(
-                    "full_text_search: search result is missing column '{source_name}'"
-                ))
-            })?;
-            if array.data_type() == field.data_type() {
-                Ok(Arc::clone(array))
-            } else {
-                cast(array.as_ref(), field.data_type()).map_err(DataFusionError::from)
-            }
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    // Preserve the row count for a zero-column projection (e.g. `COUNT(*)`).
-    let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
-    RecordBatch::try_new_with_options(Arc::clone(output_schema), columns, &options)
-        .map_err(DataFusionError::from)
 }
 
 #[cfg(test)]

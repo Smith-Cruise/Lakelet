@@ -47,6 +47,7 @@ nav = [
       { "SHOW TABLES" = "sql/show-tables.md" },
       { "SHOW VARIABLES" = "sql/show-variables.md" },
       { "USE" = "sql/use.md" },
+      { "VECTOR SEARCH" = "sql/vector-search.md" },
     ] },
   ] },
 ]

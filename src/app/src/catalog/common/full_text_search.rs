@@ -1,8 +1,5 @@
 use datafusion::common::{Result, plan_err};
 
-/// Relevance score column appended to every `full_text_search` result schema.
-pub const FULL_TEXT_SCORE_COLUMN: &str = "_score";
-
 /// Format-neutral request for a full-text search table scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FullTextSearchRequest {

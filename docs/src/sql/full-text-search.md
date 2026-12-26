@@ -37,9 +37,9 @@ For Paimon tables, create and drop full-text indexes with
 and [Paimon Rust table options](https://paimon.apache.org/docs/rust/sql/#table-options)
 for up-to-date index options, tokenizers, and query options.
 
-## Supported Catalogs
+## Supported Table Formats
 
-- [Paimon FileSystem](../catalogs/paimon-filesystem.md)
+- [Paimon](../table-formats/paimon.md)
 
 ## Examples
 

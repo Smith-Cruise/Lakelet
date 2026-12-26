@@ -1,8 +1,7 @@
-mod full_text_search;
 mod paimon_table_provider;
 mod single_table_catalog;
+pub(crate) mod udtf;
 
-pub(crate) use full_text_search::PaimonFullTextSearchTableProvider;
 pub(crate) use paimon_table_provider::LakeletPaimonTableProvider;
 
 use crate::table_format::metadata_table::MetadataTableType;

@@ -27,7 +27,8 @@ Same as `paimon-rust`.
 | [`INSERT INTO`](../sql/insert.md) | |
 | [`INSERT OVERWRITE`](../sql/insert.md) | Replaces only the partitions present in the input. For an unpartitioned table, it replaces all rows. |
 | [`CALL PROCEDURE`](../sql/call-procedure.md) | |
-| [`FULL TEXT SEARCH`](../sql/full-text-search.md) | Supported on [Paimon FileSystem](../catalogs/paimon-filesystem.md) catalogs. |
+| [`FULL TEXT SEARCH`](../sql/full-text-search.md) | |
+| [`VECTOR SEARCH`](../sql/vector-search.md) | |
 
 ## Supported Call Procedures
 

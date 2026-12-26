@@ -1,6 +1,5 @@
 mod ddl;
 mod describe;
-mod full_text_search;
 mod procedure;
 mod show;
 mod r#use;
@@ -8,6 +7,7 @@ mod r#use;
 use crate::catalog::{INTERNAL_CATALOG, LakeletCatalogProviderList};
 use crate::context::LakeletContext;
 use crate::parser::ExtendedParser;
+use crate::sql::udtf;
 use crate::statements::ExtendedStatement;
 use datafusion::catalog::AsyncCatalogProviderList;
 use datafusion::catalog::information_schema::INFORMATION_SCHEMA;
@@ -21,8 +21,6 @@ use datafusion::logical_expr::sqlparser::ast::{ObjectType, Statement};
 use datafusion::logical_expr::{ExplainFormat, LogicalPlan};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DataFusionStatement;
-use datafusion_cli::functions::MetadataCacheFunc;
-use full_text_search::{FULL_TEXT_SEARCH_UDTF_NAME, FullTextSearchTableFunction};
 use std::sync::Arc;
 
 pub struct ExtendedSessionContext {
@@ -66,19 +64,7 @@ impl ExtendedSessionContext {
         let session_config =
             SessionConfig::from(options).with_default_catalog_and_schema(catalog, schema);
         let session_context = SessionContext::new_with_config_rt(session_config, runtime_env);
-        // `SELECT * FROM metadata_cache()` lists the parquet footers held in the
-        // process-wide file metadata cache (path, size, hits), the same table
-        // function datafusion-cli ships.
-        session_context.register_udtf(
-            "metadata_cache",
-            Arc::new(MetadataCacheFunc::new(
-                session_context.runtime_env().cache_manager.clone(),
-            )),
-        );
-        session_context.register_udtf(
-            FULL_TEXT_SEARCH_UDTF_NAME,
-            Arc::new(FullTextSearchTableFunction),
-        );
+        udtf::register_udtfs(&session_context);
         Self {
             catalog_provider_list,
             session_context,
@@ -176,14 +162,14 @@ impl ExtendedSessionContext {
             .config_options()
             .sql_parser
             .enable_ident_normalization;
-        let search_references =
-            full_text_search::preprocess_statement(&mut statement, enable_ident_normalization)?;
+        let udtf_references =
+            udtf::preprocess_statement(&mut statement, enable_ident_normalization)?;
         let statement = DataFusionStatement::Statement(statement);
         let mut references = self
             .session_context
             .state()
             .resolve_table_references(&statement)?;
-        references.extend(search_references);
+        references.extend(udtf_references);
         self.resolve_tables(&references).await?;
 
         // Use fresh state so planning sees the catalogs registered above.
