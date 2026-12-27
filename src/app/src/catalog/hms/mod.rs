@@ -14,9 +14,10 @@ use datafusion::common::{ResolvedTableReference, SchemaReference};
 use datafusion::common::{Result, Statistics};
 use datafusion::error::DataFusionError;
 use hive_metastore::{
-    Database, GetTableRequest, ThriftHiveMetastoreClient, ThriftHiveMetastoreClientBuilder,
-    ThriftHiveMetastoreCreateDatabaseException, ThriftHiveMetastoreDropDatabaseException,
-    ThriftHiveMetastoreDropTableException, ThriftHiveMetastoreGetDatabaseException,
+    Database, GetTableRequest, GetTableResult, Table as HMSTable, ThriftHiveMetastoreClient,
+    ThriftHiveMetastoreClientBuilder, ThriftHiveMetastoreCreateDatabaseException,
+    ThriftHiveMetastoreDropDatabaseException, ThriftHiveMetastoreDropTableException,
+    ThriftHiveMetastoreGetDatabaseException, ThriftHiveMetastoreGetTableReqException,
 };
 use lakelet_storage::storage::Storage;
 use serde::{Deserialize, Serialize};
@@ -237,9 +238,23 @@ impl LakeletCatalogProvider for HMSCatalog {
     }
 }
 
+/// Unwrap an HMS `get_table_req` response, mapping `NoSuchObjectException` to `Ok(None)`.
+fn unwrap_get_table_result(
+    result: MaybeException<GetTableResult, ThriftHiveMetastoreGetTableReqException>,
+) -> Result<Option<HMSTable>> {
+    match result {
+        MaybeException::Ok(resp) => Ok(Some(resp.table)),
+        MaybeException::Exception(ThriftHiveMetastoreGetTableReqException::O2(_)) => Ok(None),
+        other => from_thrift_exception(other).map(|resp| Some(resp.table)),
+    }
+}
+
 #[async_trait]
 impl AsyncCatalogProvider for HMSCatalog {
     async fn schema(&self, schema_name: &str) -> Result<Option<Arc<dyn AsyncSchemaProvider>>> {
+        if !self.schema_exist(schema_name).await? {
+            return Ok(None);
+        }
         Ok(Some(Arc::new(HMSSchema::new(
             self.client().await?,
             self.lakelet_context.clone(),
@@ -283,12 +298,13 @@ impl AsyncSchemaProvider for HMSSchema {
             tbl_name: table_name.to_string().into(),
             capabilities: None,
         };
-        let hms_table = hms_client
+        let response = hms_client
             .get_table_req(get_table_request)
             .await
-            .map(from_thrift_exception)
-            .map_err(|e| DataFusionError::External(e.into()))??
-            .table;
+            .map_err(|e| DataFusionError::External(e.into()))?;
+        let Some(hms_table) = unwrap_get_table_result(response)? else {
+            return Ok(None);
+        };
 
         let table_reference = ResolvedTableReference {
             catalog: self.config.name.as_str().into(),
@@ -419,5 +435,23 @@ mod tests {
         // The cell stays empty after a failed init, so the next call retries.
         assert!(catalog.client.get().is_none());
         assert!(catalog.client().await.is_err());
+    }
+
+    #[test]
+    fn test_unwrap_get_table_result_handles_missing_table() {
+        let found = unwrap_get_table_result(MaybeException::Ok(GetTableResult::default())).unwrap();
+        assert!(found.is_some());
+
+        let missing = unwrap_get_table_result(MaybeException::Exception(
+            ThriftHiveMetastoreGetTableReqException::O2(Default::default()),
+        ))
+        .unwrap();
+        assert!(missing.is_none());
+
+        let meta_err = unwrap_get_table_result(MaybeException::Exception(
+            ThriftHiveMetastoreGetTableReqException::O1(Default::default()),
+        ))
+        .unwrap_err();
+        assert!(matches!(meta_err, DataFusionError::Internal(_)));
     }
 }

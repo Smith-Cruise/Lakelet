@@ -22,10 +22,10 @@ pub enum MetadataTableType {
     PaimonConsumers,           // Paimon only
 }
 
-impl TryFrom<&str> for MetadataTableType {
-    type Error = String;
+impl std::str::FromStr for MetadataTableType {
+    type Err = String;
 
-    fn try_from(metadata_table_name: &str) -> Result<Self, Self::Error> {
+    fn from_str(metadata_table_name: &str) -> Result<Self, Self::Err> {
         match metadata_table_name {
             "data_files" => Ok(MetadataTableType::DataFiles),
             "partitions" => Ok(MetadataTableType::Partitions),
@@ -62,7 +62,7 @@ pub fn parse_table_reference(tbl_name: &str) -> Result<(String, Option<MetadataT
     }
 
     let metadata_table_type = metadata_table_name
-        .map(MetadataTableType::try_from)
+        .map(str::parse::<MetadataTableType>)
         .transpose()
         .map_err(DataFusionError::Plan)?;
 

@@ -27,6 +27,8 @@ Same as `paimon-rust`.
 | [`INSERT INTO`](../sql/insert.md) | |
 | [`INSERT OVERWRITE`](../sql/insert.md) | Replaces only the partitions present in the input. For an unpartitioned table, it replaces all rows. |
 | [`CALL PROCEDURE`](../sql/call-procedure.md) | |
+| [`FULL TEXT SEARCH`](../sql/full-text-search.md) | |
+| [`VECTOR SEARCH`](../sql/vector-search.md) | |
 
 ## Supported Call Procedures
 
@@ -53,8 +55,8 @@ The table lists the remaining named arguments. Brackets mark optional arguments.
 | `rollback_to_timestamp` | `timestamp` | Restores the latest retained snapshot committed at or before the given Unix timestamp in milliseconds. |
 | `reset_consumer` | `consumer_id`, `[next_snapshot_id]` | Sets the next snapshot a consumer will read. Omitting `next_snapshot_id` deletes its saved position. |
 | `clear_consumers` | `[including_consumers]`, `[excluding_consumers]` | Clears saved positions for matching consumer IDs and skips excluded IDs. Omitting both patterns clears all positions for the table. |
-| `create_global_index` | `index_column`, `[index_type]`, `[options]` | Builds a global index on a column. The default index type is `btree`. |
-| `drop_global_index` | `index_column`, `[index_type]`, `[partitions]`, `[dry_run]` | Drops the column's index for the selected partitions or the whole table. Use `dry_run => true` to preview the change. |
+| `create_global_index` | `index_column`, `[index_type]`, `[options]` | Builds a global index on a column. Supported `index_type` values are `btree` (default), `bitmap`, `multivalue`, `fm`, `full-text`, `ivf-flat`, `ivf-pq`, `ivf-sq`, `ivf-rq`, and `diskann`. |
+| `drop_global_index` | `index_column`, `[index_type]`, `[partitions]`, `[dry_run]` | Drops the column's global index (`btree` by default) for the selected partitions or the whole table. Accepts the same `index_type` values as `create_global_index`. Use `dry_run => true` to preview the change. |
 | `compact` | `[partitions]` | Compacts eligible data files across the table or in the selected partitions. |
 
 See [CALL PROCEDURE](../sql/call-procedure.md) for Lakelet's procedure syntax and the
@@ -256,8 +258,10 @@ SELECT * FROM `table_name$branches`;
 
 **table_indexes**
 
-Returns one row for each committed global index file, including BTree
-indexes, vector indexes, and deletion-vector metadata:
+Returns one row for each committed index file in the latest snapshot, including
+global indexes (`btree`, `bitmap`, `multivalue`, `fm`, `full-text`, `ivf-flat`,
+`ivf-pq`, `ivf-sq`, `ivf-rq`, and `diskann`), dynamic-bucket hash indexes
+(`HASH`), and deletion vectors (`DELETION_VECTORS`):
 
 ```sql
 SELECT * FROM `table_name$table_indexes`;

@@ -39,6 +39,7 @@ nav = [
       { "DROP SCHEMA" = "sql/drop-schema.md" },
       { "DROP TABLE" = "sql/drop-table.md" },
       { "DROP VIEW" = "sql/drop-view.md" },
+      { "FULL TEXT SEARCH" = "sql/full-text-search.md" },
       { "INSERT" = "sql/insert.md" },
       { "SHOW CATALOGS" = "sql/show-catalogs.md" },
       { "SHOW CREATE TABLE" = "sql/show-create-table.md" },
@@ -46,6 +47,7 @@ nav = [
       { "SHOW TABLES" = "sql/show-tables.md" },
       { "SHOW VARIABLES" = "sql/show-variables.md" },
       { "USE" = "sql/use.md" },
+      { "VECTOR SEARCH" = "sql/vector-search.md" },
     ] },
   ] },
 ]
@@ -76,7 +78,12 @@ Catalogs = ["catalogs/*.md"]
 "Table Formats" = ["table-formats/*.md"]
 SQL = ["sql/*.md"]
 
-# Neobrutalism light and dark modes; extra.css supplies the shared design tokens.
+# Neobrutalism system, light and dark modes; extra.css supplies the shared design tokens.
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
@@ -87,7 +94,7 @@ toggle.name = "Switch to dark mode"
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
-toggle.name = "Switch to light mode"
+toggle.name = "Switch to system preference"
 
 [project.markdown_extensions.admonition]
 [project.markdown_extensions.attr_list]

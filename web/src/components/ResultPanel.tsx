@@ -1,10 +1,15 @@
+import { useCallback, useState } from "react";
 import { CircleAlert, CircleCheck, Download, LoaderCircle, Waves } from "lucide-react";
+import { Group, Panel } from "react-resizable-panels";
 import { Button } from "./ui/button";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Kbd, KbdGroup } from "./ui/kbd";
 import { isApplePlatform } from "../editor/runMarks";
+import { CellInspector, type InspectedCell } from "./CellInspector";
+import { Gutter } from "./Gutter";
 import { TableView } from "./TableView";
 import { downloadCsv } from "../lib/csv";
+import type { ResultSet } from "../lib/result";
 import { useApp } from "../store";
 import { ROW_LIMIT } from "../flight/client";
 
@@ -19,6 +24,20 @@ export function ResultPanel() {
   const result = run.result;
   const showTable = run.status === "done" && result && result.columns.length > 0;
   const PanelIcon = run.status === "done" ? CircleCheck : Waves;
+
+  const [inspection, setInspection] = useState<{ result: ResultSet; cell: InspectedCell } | null>(null);
+  const inspectedCell = result && inspection?.result === result ? inspection.cell : null;
+
+  const onInspectCell = useCallback(
+    (cell: InspectedCell | null) => {
+      if (!result || cell === null) {
+        setInspection(null);
+      } else {
+        setInspection({ result, cell });
+      }
+    },
+    [result],
+  );
 
   return (
     <section className="flex h-full min-h-0 flex-col">
@@ -51,7 +70,21 @@ export function ResultPanel() {
             </Alert>
           </div>
         ) : showTable ? (
-          <TableView result={result} />
+          <Group orientation="horizontal" className="h-full">
+            <Panel id="results-grid" minSize="35">
+              <TableView
+                result={result}
+                inspectedCell={inspectedCell}
+                onInspectCell={onInspectCell}
+              />
+            </Panel>
+            {inspectedCell ? <Gutter direction="horizontal" /> : null}
+            {inspectedCell ? (
+              <Panel id="cell-inspector" defaultSize="38" minSize="22" maxSize="65">
+                <CellInspector cell={inspectedCell} onClose={() => setInspection(null)} />
+              </Panel>
+            ) : null}
+          </Group>
         ) : (
           <div className="flex h-full items-center justify-center bg-card">
             <div className="max-w-sm px-5 py-4 text-center">

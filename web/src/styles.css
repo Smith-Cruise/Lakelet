@@ -118,12 +118,19 @@
 .lk-run-gutter .cm-gutterElement { padding: 0; }
 .lk-run-mark { width: 3px; height: 100%; margin-left: 3px; background: var(--ring); }
 .ag-cell.lk-null { color: var(--muted-foreground); font-style: italic; }
+.ag-cell.ag-cell-focus { outline: 2px solid var(--ring) !important; outline-offset: -2px; border-color: transparent !important; }
+.lk-cell-expand { display: none; }
+.ag-cell:hover .lk-cell-expand, .ag-cell.ag-cell-focus .lk-cell-expand { display: inline-flex; }
 .cm-content:focus-visible { outline: none; }
 
 [data-slot="button"]:focus-visible, [data-slot="dropdown-menu-trigger"]:focus-visible,
 [data-slot="tabs-trigger"]:focus-visible,
 [data-slot="input"]:focus-visible { outline-color: var(--ring); }
+[data-slot="tabs-trigger"]:focus-visible { outline-offset: -2px; }
+[data-slot="tabs-trigger"][data-state="active"]:focus-visible { outline: 1.5px dashed var(--primary-foreground); outline-offset: -5px; }
+[data-slot="tabs-trigger"][data-pointer]:focus-visible { outline: none; }
 .dark :is([data-slot="button"]:not([data-variant="default"]), [data-slot="dropdown-menu-trigger"], [role="tab"][aria-selected="false"]):hover,
+.dark [data-slot="tab-item"]:hover [role="tab"][aria-selected="false"],
 .dark [role^="menuitem"][data-highlighted] { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 @media (prefers-reduced-motion: reduce) {

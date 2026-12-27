@@ -20,6 +20,7 @@ import { ScopePicker } from "./ScopePicker";
 import { sqlKeywords } from "../editor/keywords";
 import { runGutter, runShortcut, runStatements } from "../editor/runMarks";
 import { editorTheme, sqlHighlight } from "../editor/theme";
+import { cn } from "../lib/utils";
 import { useApp, type EditorTab } from "../store";
 
 interface Props {
@@ -158,49 +159,58 @@ export function SqlEditor({ tab: active, running, onRun }: Props) {
     <Tabs value={activeTabId} onValueChange={setActiveTab} className="flex h-full min-h-0 flex-col gap-0 bg-card">
       <div className="flex shrink-0 items-center gap-3 border-b border-divider bg-background px-4 py-2.5">
         <div className="min-w-0 overflow-x-auto p-1 [scrollbar-width:thin]">
-          <TabsList aria-label="Open queries" className="gap-1">
+          <TabsList aria-label="Open queries" className="gap-1.5">
             {tabs.map((tab) => (
-              <div key={tab.id} className="flex h-full shrink-0 items-center">
-                <div className="relative flex h-full items-center">
-                  <TabsTrigger
-                    value={tab.id}
-                    ref={tab.id === activeTabId ? activeTrigger : undefined}
-                    title={`${tab.name} — Double-click to rename`}
-                    aria-label={tab.name}
-                    aria-keyshortcuts="F2"
-                    onDoubleClick={() => setRenameDraft({ id: tab.id, name: tab.name })}
-                    onKeyDown={(event) => {
-                      if (event.key === "F2") {
-                        event.preventDefault();
-                        setRenameDraft({ id: tab.id, name: tab.name });
-                      }
-                    }}
+              <div key={tab.id} data-slot="tab-item" className="relative flex h-full shrink-0 items-center">
+                <TabsTrigger
+                  value={tab.id}
+                  ref={tab.id === activeTabId ? activeTrigger : undefined}
+                  className={tabs.length > 1 ? "pr-7" : undefined}
+                  title={`${tab.name} — Double-click to rename`}
+                  aria-label={tab.name}
+                  aria-keyshortcuts="F2"
+                  onDoubleClick={() => setRenameDraft({ id: tab.id, name: tab.name })}
+                  onKeyDown={(event) => {
+                    if (event.key === "F2") {
+                      event.preventDefault();
+                      setRenameDraft({ id: tab.id, name: tab.name });
+                    }
+                  }}
+                >
+                  <span className="max-w-64 truncate">
+                    {renameDraft?.id === tab.id ? renameDraft.name.trim() || tab.name : tab.name}
+                  </span>
+                </TabsTrigger>
+                {tabs.length > 1 && renameDraft?.id !== tab.id && (
+                  <button
+                    type="button"
+                    aria-label={`Close ${tab.name}`}
+                    onClick={() => closeTab(tab.id)}
+                    className={cn(
+                      "absolute top-1/2 right-1.5 inline-flex size-4 -translate-y-1/2 items-center justify-center transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2",
+                      tab.id === activeTabId
+                        ? "text-primary-foreground/70 hover:bg-black/12 hover:text-primary-foreground focus-visible:outline-primary-foreground"
+                        : "text-foreground/55 hover:bg-accent hover:text-foreground focus-visible:outline-ring",
+                    )}
                   >
-                    <span className="max-w-64 truncate">
-                      {renameDraft?.id === tab.id ? renameDraft.name.trim() || tab.name : tab.name}
-                    </span>
-                  </TabsTrigger>
-                  {renameDraft?.id === tab.id && (
-                    <Input
-                      autoFocus
-                      aria-label="Query tab name"
-                      className="absolute inset-0 h-full text-foreground"
-                      defaultValue={tab.name}
-                      onFocus={(event) => event.currentTarget.select()}
-                      onChange={(event) => setRenameDraft({ id: tab.id, name: event.currentTarget.value })}
-                      onKeyDown={handleNameKey}
-                      onBlur={(event) => {
-                        const name = event.currentTarget.value.trim();
-                        if (name && name !== tab.name) renameTab(tab.id, name);
-                        setRenameDraft(null);
-                      }}
-                    />
-                  )}
-                </div>
-                {tabs.length > 1 && (
-                  <Button variant="ghost" size="icon-xs" aria-label={`Close ${tab.name}`} onClick={() => closeTab(tab.id)}>
                     <X className="size-3" />
-                  </Button>
+                  </button>
+                )}
+                {renameDraft?.id === tab.id && (
+                  <Input
+                    autoFocus
+                    aria-label="Query tab name"
+                    className="absolute inset-0 h-full text-foreground shadow-none focus-visible:-outline-offset-2"
+                    defaultValue={tab.name}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setRenameDraft({ id: tab.id, name: event.currentTarget.value })}
+                    onKeyDown={handleNameKey}
+                    onBlur={(event) => {
+                      const name = event.currentTarget.value.trim();
+                      if (name && name !== tab.name) renameTab(tab.id, name);
+                      setRenameDraft(null);
+                    }}
+                  />
                 )}
               </div>
             ))}
