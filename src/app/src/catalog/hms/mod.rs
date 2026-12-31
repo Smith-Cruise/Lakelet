@@ -19,7 +19,6 @@ use hive_metastore::{
     ThriftHiveMetastoreDropDatabaseException, ThriftHiveMetastoreDropTableException,
     ThriftHiveMetastoreGetDatabaseException, ThriftHiveMetastoreGetTableReqException,
 };
-use lakelet_storage::storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -29,12 +28,10 @@ use tokio::sync::OnceCell;
 use volo_thrift::MaybeException;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HMSCatalogConfig {
-    pub name: String,
     #[serde(rename = "metastore-uri")]
     pub metastore_uri: String,
-    #[serde(flatten, default, deserialize_with = "Storage::deserialize_flattened")]
-    pub storage: Storage,
 }
 
 /// Format a thrift exception into iceberg error.
@@ -49,6 +46,7 @@ pub fn from_thrift_exception<T, E: Debug>(value: MaybeException<T, E>) -> Result
 }
 
 pub struct HMSCatalog {
+    catalog_name: String,
     lakelet_context: Arc<LakeletContext>,
     config: Arc<HMSCatalogConfig>,
     // Lazily built once; the catalog provider list caches HMSCatalog itself,
@@ -57,8 +55,13 @@ pub struct HMSCatalog {
 }
 
 impl HMSCatalog {
-    pub fn new(lakelet_context: Arc<LakeletContext>, config: Arc<HMSCatalogConfig>) -> Self {
+    pub fn new(
+        catalog_name: String,
+        lakelet_context: Arc<LakeletContext>,
+        config: Arc<HMSCatalogConfig>,
+    ) -> Self {
         Self {
+            catalog_name,
             lakelet_context,
             config,
             client: OnceCell::new(),
@@ -258,7 +261,7 @@ impl AsyncCatalogProvider for HMSCatalog {
         Ok(Some(Arc::new(HMSSchema::new(
             self.client().await?,
             self.lakelet_context.clone(),
-            self.config.clone(),
+            self.catalog_name.clone(),
             schema_name,
         )?)))
     }
@@ -267,7 +270,7 @@ impl AsyncCatalogProvider for HMSCatalog {
 struct HMSSchema {
     client: ThriftHiveMetastoreClient,
     lakelet_context: Arc<LakeletContext>,
-    config: Arc<HMSCatalogConfig>,
+    catalog_name: String,
     schema_name: String,
 }
 
@@ -275,13 +278,13 @@ impl HMSSchema {
     pub fn new(
         client: ThriftHiveMetastoreClient,
         lakelet_context: Arc<LakeletContext>,
-        config: Arc<HMSCatalogConfig>,
+        catalog_name: String,
         schema_name: &str,
     ) -> Result<Self> {
         Ok(Self {
             client,
             lakelet_context,
-            config,
+            catalog_name,
             schema_name: schema_name.to_string(),
         })
     }
@@ -307,7 +310,7 @@ impl AsyncSchemaProvider for HMSSchema {
         };
 
         let table_reference = ResolvedTableReference {
-            catalog: self.config.name.as_str().into(),
+            catalog: self.catalog_name.as_str().into(),
             schema: self.schema_name.as_str().into(),
             table: table_name.as_str().into(),
         };
@@ -376,7 +379,6 @@ impl AsyncSchemaProvider for HMSSchema {
             table_reference,
             hms_table_properties,
             table_format,
-            self.config.storage.clone(),
         )
         .with_metadata_table_type(metadata_table_type)
         .with_hive_storage_info(hive_storage_info)
@@ -390,45 +392,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_hms_config_without_storage_block() {
-        let config: HMSCatalogConfig = toml::from_str(
+    fn test_parse_hms_config() {
+        let config: HMSCatalogConfig = serde_saphyr::from_str(
             r#"
-            name = "hms_1"
-            metastore-uri = "127.0.0.1:9083"
-        "#,
+metastore-uri: "127.0.0.1:9083"
+"#,
         )
         .unwrap();
-        assert_eq!(config.name, "hms_1");
-        // No storage block: hdfs needs none, and the object-store schemes
-        // fall back to OpenDAL's credential chain (covered in
-        // lakelet_storage::storage).
-        assert!(config.storage.s3_storage.is_none());
-        assert!(config.storage.oss_storage.is_none());
-        assert!(config.storage.build_operator("hdfs", "nn:8020").is_ok());
-    }
+        assert_eq!(config.metastore_uri, "127.0.0.1:9083");
 
-    #[test]
-    fn test_parse_hms_config_with_storage_block() {
-        let config: HMSCatalogConfig = toml::from_str(
-            r#"
-            name = "hms_1"
-            metastore-uri = "127.0.0.1:9083"
-            s3-storage = { endpoint = "http://127.0.0.1:9000", region = "us-east-1", access-key = "ak", secret-key = "sk" }
-        "#,
-        )
-        .unwrap();
-        assert!(config.storage.build_operator("s3", "bucket").is_ok());
+        assert!(
+            serde_saphyr::from_str::<HMSCatalogConfig>(
+                r#"
+metastore-uri: "127.0.0.1:9083"
+s3-storage:
+  region: "us-east-1"
+"#,
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]
     async fn test_hms_client_init_failure_is_retried() {
         let catalog = HMSCatalog::new(
+            "hms_1".to_string(),
             Arc::new(LakeletContext::default()),
             Arc::new(HMSCatalogConfig {
-                name: "hms_1".to_string(),
                 // Missing port: to_socket_addrs fails without any network access.
                 metastore_uri: "not-a-valid-uri".to_string(),
-                storage: Storage::default(),
             }),
         );
         assert!(catalog.client().await.is_err());

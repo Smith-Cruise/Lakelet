@@ -16,14 +16,12 @@ use crate::catalog::{
     CreateTableOutcome, CreateTableRequest, LakeletCatalogProvider, TableMeta, TableType,
 };
 use catalog::HadoopCatalog;
-use lakelet_storage::storage::Storage;
+use lakelet_storage::storage::StorageManager;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IcebergHadoopCatalogConfig {
-    pub name: String,
     pub warehouse: String,
-    #[serde(flatten, default, deserialize_with = "Storage::deserialize_flattened")]
-    pub storage: Storage,
 }
 
 pub(crate) struct IcebergHadoopCatalog {
@@ -32,10 +30,14 @@ pub(crate) struct IcebergHadoopCatalog {
 }
 
 impl IcebergHadoopCatalog {
-    pub(crate) fn try_new(config: Arc<IcebergHadoopCatalogConfig>) -> Result<Self> {
+    pub(crate) fn try_new(
+        name: String,
+        config: Arc<IcebergHadoopCatalogConfig>,
+        storage_manager: Arc<StorageManager>,
+    ) -> Result<Self> {
         Ok(Self {
-            name: config.name.clone(),
-            catalog: Arc::new(HadoopCatalog::new(&config)?),
+            name,
+            catalog: Arc::new(HadoopCatalog::new(&config, storage_manager)?),
         })
     }
 }
@@ -217,8 +219,8 @@ mod tests {
     }
 
     fn build_session(warehouse: &str) -> ExtendedSessionContext {
-        let configs: CatalogConfigs = toml::from_str(&format!(
-            "[[iceberg-hadoop]]\nname = 'lake'\nwarehouse = '{warehouse}'\n"
+        let configs: CatalogConfigs = serde_saphyr::from_str(&format!(
+            "lake:\n  type: iceberg-hadoop\n  warehouse: \"{warehouse}\"\n"
         ))
         .unwrap();
         let mut ctx = LakeletContext::default();

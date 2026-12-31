@@ -31,7 +31,7 @@ fn bind_error(port: u16, config_key: &str, e: &std::io::Error) -> DataFusionErro
     let mut message = format!("Failed to bind port {port}: {e}");
     if e.kind() == std::io::ErrorKind::AddrInUse {
         message.push_str(&format!(
-            "; set a different '{config_key}' under [server] in the config file"
+            "; set a different '{config_key}' under 'server' in the config file"
         ));
     }
     DataFusionError::Configuration(message)
@@ -117,7 +117,7 @@ struct LakeletArgs {
 
     #[clap(
         long,
-        help = "Start the Lakelet server (Arrow Flight SQL plus the web UI) instead of the interactive REPL. Listens on 'server-port' under [server] in the config file (default 32010). Conflicts with --command and --file.",
+        help = "Start the Lakelet server (Arrow Flight SQL plus the web UI) instead of the interactive REPL. Listens on 'server-port' under 'server' in the config file (default 32010). Conflicts with --command and --file.",
         conflicts_with_all = ["command", "file"]
     )]
     server: bool,
@@ -279,7 +279,7 @@ mod tests {
         let args = LakeletArgs::try_parse_from([
             "lakelet",
             "--config",
-            "config.toml",
+            "config.yaml",
             "--command",
             "show catalogs; show variables;",
         ])
@@ -289,7 +289,7 @@ mod tests {
             args.command.as_deref(),
             Some("show catalogs; show variables;")
         );
-        assert_eq!(args.config.as_deref(), Some("config.toml"));
+        assert_eq!(args.config.as_deref(), Some("config.yaml"));
     }
 
     #[test]
@@ -300,7 +300,7 @@ mod tests {
         let args = LakeletArgs::try_parse_from([
             "lakelet",
             "--config",
-            "config.toml",
+            "config.yaml",
             "--file",
             file.path()
                 .to_str()
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn test_parse_server() {
-        let args = LakeletArgs::try_parse_from(["lakelet", "--config", "config.toml", "--server"])
+        let args = LakeletArgs::try_parse_from(["lakelet", "--config", "config.yaml", "--server"])
             .expect("--server should parse");
 
         assert!(args.server);
@@ -343,7 +343,7 @@ mod tests {
             vec!["--command", "show catalogs;"],
             vec!["--file", file_path],
         ] {
-            let mut argv = vec!["lakelet", "--config", "config.toml", "--server"];
+            let mut argv = vec!["lakelet", "--config", "config.yaml", "--server"];
             argv.extend(conflicting);
             let err = LakeletArgs::try_parse_from(argv)
                 .expect_err("--server should conflict with --command/--file");

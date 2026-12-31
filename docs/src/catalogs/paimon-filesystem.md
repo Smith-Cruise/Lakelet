@@ -4,29 +4,39 @@ icon: lucide/folder-tree
 
 # Paimon FileSystem
 
-Use `[[catalog.paimon-fs]]` to connect to a
+Use `type: paimon-fs` under `catalog` to connect to a
 [Paimon filesystem catalog](https://paimon.apache.org/docs/master/concepts/catalog/):
 a warehouse directory that stores all metadata directly on the filesystem,
 without a metastore service.
 
 | Option | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | String | Yes | Unique catalog name used by Lakelet. |
+| `type` | String | Yes | Must be `paimon-fs`. |
 | `warehouse` | String | Yes | Warehouse root path, e.g. `s3://bucket/warehouse` or `file:///data/warehouse`. |
 
-```toml
-[[catalog.paimon-fs]]
-name = "paimon_prod"
-warehouse = "s3://bucket/warehouse"
-s3-storage = { region = "us-east-1", access-key = "access-key", secret-key = "secret-key" }
+```yaml
+storage:
+  prod_s3:
+    type: s3
+    region: "us-east-1"
+    access-key: "access-key"
+    secret-key: "secret-key"
+    scopes:
+      - "s3://bucket/"
+
+catalog:
+  paimon_prod:
+    type: paimon-fs
+    warehouse: "s3://bucket/warehouse"
 ```
 
 A local warehouse uses a `file://` URI:
 
-```toml
-[[catalog.paimon-fs]]
-name = "paimon_local"
-warehouse = "file:///data/paimon/warehouse"
+```yaml
+catalog:
+  paimon_local:
+    type: paimon-fs
+    warehouse: "file:///data/paimon/warehouse"
 ```
 
 The warehouse follows the Paimon filesystem catalog layout: each database is a

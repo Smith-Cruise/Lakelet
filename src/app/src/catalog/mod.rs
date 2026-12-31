@@ -165,7 +165,7 @@ impl LakeletCatalogProviderList {
     pub fn new(lakelet_context: Arc<LakeletContext>) -> Result<LakeletCatalogProviderList> {
         let mut catalogs = HashMap::new();
         for (catalog_name, catalog_config) in lakelet_context.catalog_manager.list_catalogs() {
-            let catalog = build_catalog_provider(&lakelet_context, catalog_config)?;
+            let catalog = build_catalog_provider(&lakelet_context, &catalog_name, catalog_config)?;
             catalogs.insert(catalog_name, catalog);
         }
         Ok(Self { catalogs })
@@ -183,6 +183,7 @@ impl LakeletCatalogProviderList {
 
 fn build_catalog_provider(
     lakelet_context: &Arc<LakeletContext>,
+    catalog_name: &str,
     catalog_config: CatalogConfig,
 ) -> Result<Arc<dyn LakeletCatalogProvider>> {
     let catalog: Arc<dyn LakeletCatalogProvider> = match catalog_config {
@@ -194,20 +195,29 @@ fn build_catalog_provider(
             benchmark::BenchmarkKind::Tpcds,
             lakelet_context.runtime_manager.cpu_handle(),
         )),
-        CatalogConfig::IcebergHadoop(config) => {
-            Arc::new(IcebergHadoopCatalog::try_new(Arc::new(config))?)
-        }
-        CatalogConfig::IcebergRest(config) => Arc::new(IcebergRestCatalog::new(Arc::new(config))),
+        CatalogConfig::IcebergHadoop(config) => Arc::new(IcebergHadoopCatalog::try_new(
+            catalog_name.to_string(),
+            Arc::new(config),
+            lakelet_context.storage_manager.clone(),
+        )?),
+        CatalogConfig::IcebergRest(config) => Arc::new(IcebergRestCatalog::new(
+            catalog_name.to_string(),
+            Arc::new(config),
+            lakelet_context.storage_manager.clone(),
+        )),
         CatalogConfig::Internal => Arc::new(InternalCatalog::new(lakelet_context.clone())),
         CatalogConfig::HMS(hms_catalog) => Arc::new(HMSCatalog::new(
+            catalog_name.to_string(),
             lakelet_context.clone(),
             Arc::new(hms_catalog),
         )),
         CatalogConfig::GLUE(glue_catalog) => Arc::new(GlueCatalog::new(
+            catalog_name.to_string(),
             lakelet_context.clone(),
             Arc::new(glue_catalog),
         )),
         CatalogConfig::PaimonFS(paimon_fs_catalog) => Arc::new(PaimonFSCatalog::try_new(
+            catalog_name.to_string(),
             lakelet_context.clone(),
             Arc::new(paimon_fs_catalog),
         )?),

@@ -446,28 +446,29 @@ def load_adbc_driver():
 
 def read_server_port(config_path: Path) -> int:
     try:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib
+        import yaml
     except ImportError as exc:
         raise BenchmarkInfrastructureError(
-            "tomli is required to read Lakelet config files on Python 3.10. "
+            "PyYAML is required to read Lakelet config files. "
             "Install it with: pip install -r benchmark/requirements.txt"
         ) from exc
 
     try:
-        with config_path.open("rb") as config_file:
-            config = tomllib.load(config_file)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        with config_path.open("r", encoding="utf-8") as config_file:
+            config = yaml.safe_load(config_file) or {}
+    except (OSError, yaml.YAMLError) as exc:
         raise BenchmarkInfrastructureError(
             f"failed to read Lakelet config {config_path}: {exc}"
         ) from exc
 
-    server = config.get("server", {})
+    if not isinstance(config, dict):
+        raise BenchmarkInfrastructureError(
+            f"invalid root mapping in Lakelet config: {config_path}"
+        )
+    server = config.get("server") or {}
     if not isinstance(server, dict):
         raise BenchmarkInfrastructureError(
-            f"invalid [server] table in Lakelet config: {config_path}"
+            f"invalid 'server' mapping in Lakelet config: {config_path}"
         )
     port = server.get("server-port", DEFAULT_SERVER_PORT)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:

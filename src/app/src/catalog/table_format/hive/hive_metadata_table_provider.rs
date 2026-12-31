@@ -11,13 +11,10 @@ use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::{DataFusionError, Result};
 use datafusion::datasource::TableType;
 use datafusion::datasource::memory::MemorySourceConfig;
-use datafusion::execution::object_store::ObjectStoreUrl;
 use datafusion::logical_expr::Expr;
 use datafusion::object_store::{ObjectMeta, ObjectStore};
 use datafusion::physical_plan::ExecutionPlan;
-use lakelet_storage::storage::{
-    Storage, parse_location_schema_authority, try_register_storage_info_session,
-};
+use lakelet_storage::storage::StorageManager;
 use std::sync::Arc;
 use url::Url;
 
@@ -25,16 +22,20 @@ use url::Url;
 pub struct HiveDataFilesMetadataTableProvider {
     table_location: String,
     partitions: Vec<HivePartition>,
-    storage: Storage,
+    storage_manager: Arc<StorageManager>,
     schema: SchemaRef,
 }
 
 impl HiveDataFilesMetadataTableProvider {
-    pub fn new(table_location: String, partitions: Vec<HivePartition>, storage: Storage) -> Self {
+    pub fn new(
+        table_location: String,
+        partitions: Vec<HivePartition>,
+        storage_manager: Arc<StorageManager>,
+    ) -> Self {
         Self {
             table_location,
             partitions,
-            storage,
+            storage_manager,
             schema: Self::schema(),
         }
     }
@@ -64,7 +65,7 @@ impl HiveDataFilesMetadataTableProvider {
     }
 
     async fn retrieve_table_data_files(&self, state: &dyn Session) -> Result<Vec<ObjectMeta>> {
-        let object_store = get_object_store(state, &self.storage, &self.table_location)?;
+        let object_store = get_object_store(state, &self.storage_manager, &self.table_location)?;
 
         let dir_locations = if self.partitions.is_empty() {
             vec![self.table_location.clone()]
@@ -116,7 +117,7 @@ pub struct HivePartitionsMetadataTableProvider {
     table_location: String,
     partition_fields: Vec<Arc<Field>>,
     partitions: Vec<HivePartition>,
-    storage: Storage,
+    storage_manager: Arc<StorageManager>,
     schema: SchemaRef,
 }
 
@@ -125,13 +126,13 @@ impl HivePartitionsMetadataTableProvider {
         table_location: String,
         partition_fields: Vec<Arc<Field>>,
         partitions: Vec<HivePartition>,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
     ) -> Self {
         Self {
             table_location,
             partition_fields,
             partitions,
-            storage,
+            storage_manager,
             schema: Self::schema(),
         }
     }
@@ -207,7 +208,7 @@ impl HivePartitionsMetadataTableProvider {
         state: &dyn Session,
         partitions: &[HivePartition],
     ) -> Result<Vec<Vec<ObjectMeta>>> {
-        let object_store = get_object_store(state, &self.storage, &self.table_location)?;
+        let object_store = get_object_store(state, &self.storage_manager, &self.table_location)?;
         let dir_locations = partitions
             .iter()
             .map(|partition| partition.location.clone())
@@ -255,14 +256,12 @@ impl TableProvider for HivePartitionsMetadataTableProvider {
 
 fn get_object_store(
     state: &dyn Session,
-    storage: &Storage,
+    storage_manager: &StorageManager,
     table_location: &str,
 ) -> Result<Arc<dyn ObjectStore>> {
-    try_register_storage_info_session(storage, table_location, state)?;
-
-    let (path_schema, path_bucket) = parse_location_schema_authority(table_location)?;
-    let store_url = ObjectStoreUrl::parse(format!("{}://{}", path_schema, path_bucket))?;
-    state.runtime_env().object_store(&store_url)
+    Ok(storage_manager
+        .register_object_store_for_location(table_location, state)?
+        .1)
 }
 
 fn object_meta_full_location(table_location: &str, file: &ObjectMeta) -> Result<String> {
@@ -283,6 +282,7 @@ fn object_meta_full_location(table_location: &str, file: &ObjectMeta) -> Result<
 mod tests {
     use super::*;
     use datafusion::arrow::array::Array;
+    use datafusion::execution::object_store::ObjectStoreUrl;
     use datafusion::object_store::ObjectStore;
     use datafusion::object_store::ObjectStoreExt;
     use datafusion::object_store::memory::InMemory;
@@ -542,7 +542,7 @@ mod tests {
         HiveDataFilesMetadataTableProvider::new(
             table_location.to_string(),
             partitions,
-            Storage::default(),
+            Arc::new(StorageManager::default()),
         )
     }
 
@@ -554,7 +554,7 @@ mod tests {
             "s3://warehouse/hive/table".to_string(),
             partition_fields,
             partitions,
-            Storage::default(),
+            Arc::new(StorageManager::default()),
         )
     }
 

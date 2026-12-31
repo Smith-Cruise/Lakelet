@@ -12,7 +12,6 @@ use datafusion::catalog::TableProvider;
 use datafusion::common::ResolvedTableReference;
 use datafusion::common::Result;
 use datafusion::error::DataFusionError;
-use lakelet_storage::storage::Storage;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -31,7 +30,6 @@ pub struct TableProviderBuilder {
     metadata_table_type: Option<MetadataTableType>,
     hive_storage_info: Option<HiveStorageInfo>,
     hive_partitions: Option<Vec<HivePartition>>,
-    storage: Storage,
 }
 
 impl TableProviderBuilder {
@@ -41,7 +39,6 @@ impl TableProviderBuilder {
         table_reference: ResolvedTableReference,
         table_properties: HashMap<String, String>,
         table_format: TableFormat,
-        storage: Storage,
     ) -> Self {
         Self {
             lakelet_context,
@@ -52,7 +49,6 @@ impl TableProviderBuilder {
             metadata_table_type: None,
             hive_storage_info: None,
             hive_partitions: None,
-            storage,
         }
     }
 
@@ -86,7 +82,7 @@ impl TableProviderBuilder {
                     self.table_location,
                     iceberg_metadata_location.clone(),
                     self.metadata_table_type,
-                    self.storage,
+                    self.lakelet_context.storage_manager.clone(),
                 )
                 .await
             }
@@ -95,7 +91,7 @@ impl TableProviderBuilder {
                     self.table_reference,
                     self.table_location,
                     self.metadata_table_type,
-                    self.storage,
+                    self.lakelet_context.storage_manager.clone(),
                 )
                 .await
             }
@@ -122,7 +118,7 @@ impl TableProviderBuilder {
                         storage_info,
                         partitions,
                         self.metadata_table_type,
-                        self.storage,
+                        self.lakelet_context.storage_manager.clone(),
                         io_handle,
                         table_definition,
                     )
@@ -136,7 +132,7 @@ impl TableProviderBuilder {
                     self.table_reference,
                     self.table_location,
                     self.metadata_table_type,
-                    self.storage,
+                    self.lakelet_context.storage_manager.clone(),
                 )
                 .await
             }
@@ -164,7 +160,6 @@ mod tests {
             },
             HashMap::new(),
             TableFormat::Hive,
-            Storage::default(),
         )
         .with_hive_storage_info(Some(test_hive_storage_info()))
         .with_hive_partitions(Some(vec![]))

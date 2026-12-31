@@ -20,11 +20,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BenchmarkCatalogConfig {
-    pub name: String,
-}
+pub struct BenchmarkCatalogConfig {}
 
 const SCALES: &[(&str, f64)] = &[
     ("sf1", 1.0),

@@ -11,7 +11,7 @@ use iceberg::io::{
 use iceberg::{Error, ErrorKind, Result};
 use lakelet_storage::oss_storage::OSSStorage;
 use lakelet_storage::s3_storage::S3Storage;
-use lakelet_storage::storage;
+use lakelet_storage::storage::{self, OSS_SCHEMA, S3_SCHEMA, S3A_SCHEMA, StorageManager};
 use opendal::Operator;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -21,40 +21,43 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct IcebergStorageFactory {
-    storage: storage::Storage,
+    storage_manager: Arc<StorageManager>,
+    use_vended_credentials: bool,
 }
 
 impl IcebergStorageFactory {
-    pub(crate) fn new(storage: storage::Storage) -> Self {
-        Self { storage }
+    pub(crate) fn new(storage_manager: Arc<StorageManager>, use_vended_credentials: bool) -> Self {
+        Self {
+            storage_manager,
+            use_vended_credentials,
+        }
     }
 }
 
 #[typetag::serde]
 impl StorageFactory for IcebergStorageFactory {
     fn build(&self, config: &StorageConfig) -> Result<Arc<dyn Storage>> {
-        // Only the REST catalog puts anything in these properties, so for
-        // every other catalog this resolves to the config as given.
-        let storage = resolve_credentials(&self.storage, config);
-        Ok(Arc::new(LakeletIcebergStorage::new(storage)))
+        let (vended_s3, vended_oss) = if self.use_vended_credentials {
+            extract_vended_credentials(config)
+        } else {
+            (None, None)
+        };
+        Ok(Arc::new(LakeletIcebergStorage::new(
+            self.storage_manager.clone(),
+            vended_s3,
+            vended_oss,
+        )))
     }
 }
 
-/// Resolve each location scheme against the catalog's own storage config first,
-/// falling back to the credentials the catalog vended for this table, and
-/// finally to OpenDAL's own credential chain.
-///
-/// A configured block wins outright: it is taken as a deliberate choice of
-/// credentials and endpoint, so a block naming only a region still suppresses
-/// the vended keys for that scheme. Merging the two field by field would make
-/// which endpoint a request reaches depend on the server's response.
+/// Extract vended credentials from Iceberg FileIO properties.
 ///
 /// A scheme counts as vended only when its key pair is complete: FileIO
 /// properties are the catalog's response merged with our own catalog
 /// properties, so they also carry the bearer token, the access-delegation
 /// header and possibly a bare `s3.region` / `client.region`. A non-empty
 /// property map says nothing on its own.
-fn resolve_credentials(base: &storage::Storage, config: &StorageConfig) -> storage::Storage {
+fn extract_vended_credentials(config: &StorageConfig) -> (Option<S3Storage>, Option<OSSStorage>) {
     let vended_s3 =
         pair(config, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY).map(|(access_key, secret_key)| {
             S3Storage {
@@ -66,6 +69,7 @@ fn resolve_credentials(base: &storage::Storage, config: &StorageConfig) -> stora
                 secret_key: Some(secret_key),
                 session_token: prop(config, S3_SESSION_TOKEN),
                 path_style_access: path_style(config),
+                scopes: Vec::new(),
             }
         });
     let vended_oss =
@@ -75,16 +79,10 @@ fn resolve_credentials(base: &storage::Storage, config: &StorageConfig) -> stora
                 access_key: Some(access_key),
                 secret_key: Some(secret_key),
                 path_style_access: false,
+                scopes: Vec::new(),
             }
         });
-
-    // A scheme neither side supplies stays unset; `build_operator` then hands
-    // OpenDAL a bare config, so the priority is this catalog's block, then the
-    // vended credentials, then OpenDAL's own credential chain.
-    storage::Storage {
-        s3_storage: base.s3_storage.clone().or(vended_s3),
-        oss_storage: base.oss_storage.clone().or(vended_oss),
-    }
+    (vended_s3, vended_oss)
 }
 
 fn prop(config: &StorageConfig, key: &str) -> Option<String> {
@@ -105,25 +103,38 @@ fn path_style(config: &StorageConfig) -> bool {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LakeletIcebergStorage {
-    storage: storage::Storage,
-    /// Operators cached per `scheme://authority`. Iceberg locations may span
-    /// several buckets or NameNodes, so operators are created lazily per
-    /// authority instead of being bound to a single one.
+    storage_manager: Arc<StorageManager>,
+    vended_s3: Option<S3Storage>,
+    vended_oss: Option<OSSStorage>,
+    /// Vended operators cached per `scheme://authority`. Non-vended locations
+    /// delegate directly to `storage_manager.get_operator_for_location`,
+    /// which caches operators globally across catalogs and table formats.
     #[serde(skip)]
-    operators: Arc<Mutex<HashMap<String, Operator>>>,
+    vended_operators: Arc<Mutex<HashMap<String, Arc<Operator>>>>,
 }
 
 impl LakeletIcebergStorage {
-    fn new(storage: storage::Storage) -> Self {
+    fn new(
+        storage_manager: Arc<StorageManager>,
+        vended_s3: Option<S3Storage>,
+        vended_oss: Option<OSSStorage>,
+    ) -> Self {
         Self {
-            storage,
-            operators: Arc::new(Mutex::new(HashMap::new())),
+            storage_manager,
+            vended_s3,
+            vended_oss,
+            vended_operators: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     /// Resolve a full location (`scheme://authority/path`) into the operator
-    /// serving its authority and the storage-relative path.
-    fn resolve(&self, location: &str) -> Result<(Operator, String)> {
+    /// serving its credentials and authority, plus the storage-relative path.
+    ///
+    /// Credential priority per location:
+    /// 1. Vended credentials from the REST catalog (when enabled and complete).
+    /// 2. Global `StorageManager` bucket or scheme scope match.
+    /// 3. OpenDAL's default credential chain.
+    fn resolve(&self, location: &str) -> Result<(Arc<Operator>, String)> {
         let (scheme, authority) =
             storage::parse_location_schema_authority(location).map_err(|error| {
                 Error::new(
@@ -133,30 +144,54 @@ impl LakeletIcebergStorage {
                 .with_source(error)
             })?;
 
-        let key = format!("{scheme}://{authority}");
-        let operator = {
-            let mut operators = self.operators.lock().unwrap();
-            match operators.get(&key) {
-                Some(op) => op.clone(),
-                None => {
-                    let op = self
-                        .storage
-                        .build_operator(&scheme, &authority)
-                        .map_err(|error| {
-                            Error::new(
-                                ErrorKind::Unexpected,
-                                format!("Failed to build operator for {key}"),
-                            )
-                            .with_source(error)
-                        })?;
-                    operators.insert(key.clone(), op.clone());
-                    op
-                }
-            }
-        };
+        let authority_prefix = format!("{scheme}://{authority}");
+        let operator =
+            match (scheme.as_str(), &self.vended_s3, &self.vended_oss) {
+                (S3_SCHEMA | S3A_SCHEMA, Some(vended), _) => self
+                    .get_or_build_vended(&authority_prefix, || vended.build_operator(&authority))?,
+                (OSS_SCHEMA, _, Some(vended)) => self
+                    .get_or_build_vended(&authority_prefix, || vended.build_operator(&authority))?,
+                _ => self
+                    .storage_manager
+                    .get_operator_for_location(location)
+                    .map_err(|error| {
+                        Error::new(
+                            ErrorKind::Unexpected,
+                            format!("Failed to build operator for {authority_prefix}"),
+                        )
+                        .with_source(error)
+                    })?,
+            };
 
-        let relative_path = get_relative_path(location, &key)?;
+        let relative_path = get_relative_path(location, &authority_prefix)?;
         Ok((operator, relative_path))
+    }
+
+    fn get_or_build_vended(
+        &self,
+        authority_prefix: &str,
+        build: impl FnOnce() -> datafusion::common::Result<Operator>,
+    ) -> Result<Arc<Operator>> {
+        if let Some(op) = self
+            .vended_operators
+            .lock()
+            .unwrap()
+            .get(authority_prefix)
+            .cloned()
+        {
+            return Ok(op);
+        }
+        let op = Arc::new(build().map_err(|error| {
+            Error::new(
+                ErrorKind::Unexpected,
+                format!("Failed to build operator for {authority_prefix}"),
+            )
+            .with_source(error)
+        })?);
+        let mut operators = self.vended_operators.lock().unwrap();
+        Ok(Arc::clone(
+            operators.entry(authority_prefix.to_string()).or_insert(op),
+        ))
     }
 }
 
@@ -239,19 +274,11 @@ impl Storage for LakeletIcebergStorage {
     }
 
     async fn delete_stream(&self, mut paths: BoxStream<'static, String>) -> Result<()> {
-        // Paths may span several authorities; keep one deleter per operator.
-        let mut deleters: HashMap<String, opendal::Deleter> = HashMap::new();
+        // Paths may span several authorities or scopes; keep one deleter per operator instance.
+        let mut deleters: HashMap<usize, opendal::Deleter> = HashMap::new();
         while let Some(location) = paths.next().await {
-            let (scheme, authority) =
-                storage::parse_location_schema_authority(&location).map_err(|error| {
-                    Error::new(
-                        ErrorKind::DataInvalid,
-                        format!("Invalid storage location: {location}"),
-                    )
-                    .with_source(error)
-                })?;
-            let key = format!("{scheme}://{authority}");
             let (op, path) = self.resolve(&location)?;
+            let key = Arc::as_ptr(&op) as usize;
             let deleter = match deleters.entry(key) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
@@ -369,6 +396,25 @@ fn from_opendal_error(operation: &str, error: opendal::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lakelet_storage::storage::{StorageConfig as LakeletStorageConfig, StorageConfigs};
+
+    fn manager_for_s3(scope: &str, region: &str, access_key: Option<&str>) -> Arc<StorageManager> {
+        Arc::new(
+            StorageManager::from_configs(&StorageConfigs::from([(
+                "s3_cfg".to_string(),
+                LakeletStorageConfig::S3(S3Storage {
+                    region: Some(region.to_string()),
+                    endpoint: None,
+                    access_key: access_key.map(str::to_string),
+                    secret_key: access_key.map(|_| "cfg-sk".to_string()),
+                    session_token: None,
+                    path_style_access: false,
+                    scopes: vec![scope.to_string()],
+                }),
+            )]))
+            .unwrap(),
+        )
+    }
 
     #[tokio::test]
     async fn writer_close_returns_file_size() -> Result<()> {
@@ -426,16 +472,19 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_without_storage_config() {
-        // An s3 block naming only a region resolves for every s3 alias;
-        // credentials are left to OpenDAL's own chain.
-        let storage = LakeletIcebergStorage::new(storage::Storage {
-            s3_storage: Some(S3Storage {
-                region: Some("us-east-1".to_string()),
-                ..Default::default()
-            }),
-            oss_storage: None,
-        });
+    fn test_resolve_with_storage_manager_and_without_config() {
+        let storage_manager = Arc::new(
+            StorageManager::from_configs(&StorageConfigs::from([(
+                "s3_cfg".to_string(),
+                LakeletStorageConfig::S3(S3Storage {
+                    region: Some("us-east-1".to_string()),
+                    scopes: vec!["s3://bucket/".to_string()],
+                    ..Default::default()
+                }),
+            )]))
+            .unwrap(),
+        );
+        let storage = LakeletIcebergStorage::new(storage_manager, None, None);
         for location in [
             "s3://bucket/warehouse/metadata.json",
             "s3a://bucket/warehouse/metadata.json",
@@ -445,9 +494,8 @@ mod tests {
             assert_eq!(path, "warehouse/metadata.json", "{location}");
         }
 
-        // A missing block is no longer a gate of ours: oss fails only because
-        // OpenDAL itself requires an endpoint.
-        let error = LakeletIcebergStorage::new(storage::Storage::default())
+        // OSS without an endpoint fails with OpenDAL's config error.
+        let error = LakeletIcebergStorage::new(Arc::new(StorageManager::default()), None, None)
             .resolve("oss://bucket/warehouse/metadata.json")
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Unexpected);
@@ -458,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_credentials_priority() {
+    fn test_vended_credentials_priority_and_disable() {
         let config = |props: &[(&str, &str)]| {
             StorageConfig::from_props(
                 props
@@ -472,24 +520,8 @@ mod tests {
             (S3_SECRET_ACCESS_KEY, "vended-sk"),
         ];
 
-        // A configured block wins outright, even when it names only a region.
-        let block = storage::Storage {
-            s3_storage: Some(S3Storage {
-                region: Some("eu-west-1".to_string()),
-                ..Default::default()
-            }),
-            oss_storage: None,
-        };
-        let mut props = vended_pair.to_vec();
-        props.push((S3_REGION, "us-east-1"));
-        let resolved = resolve_credentials(&block, &config(&props));
-        let s3 = resolved.s3_storage.unwrap();
-        assert_eq!(s3.region.as_deref(), Some("eu-west-1"));
-        assert!(s3.access_key.is_none());
-        assert!(s3.secret_key.is_none());
-
-        // A complete vended pair fills every field; `client.region` takes
-        // precedence over `s3.region`, as in iceberg-rust.
+        // 1. Default (`use_vended_credentials = true`): vended credentials take
+        // priority over a matching global `storage` entry.
         let mut props = vended_pair.to_vec();
         props.extend([
             (CLIENT_REGION, "ap-southeast-1"),
@@ -498,9 +530,9 @@ mod tests {
             (S3_SESSION_TOKEN, "vended-token"),
             (S3_PATH_STYLE_ACCESS, "TRUE"),
         ]);
-        let resolved = resolve_credentials(&storage::Storage::default(), &config(&props));
-        assert!(resolved.oss_storage.is_none());
-        let s3 = resolved.s3_storage.unwrap();
+        let (vended_s3, vended_oss) = extract_vended_credentials(&config(&props));
+        assert!(vended_oss.is_none());
+        let s3 = vended_s3.clone().unwrap();
         assert_eq!(s3.region.as_deref(), Some("ap-southeast-1"));
         assert_eq!(s3.endpoint.as_deref(), Some("http://127.0.0.1:9000"));
         assert_eq!(s3.access_key.as_deref(), Some("vended-ak"));
@@ -508,17 +540,47 @@ mod tests {
         assert_eq!(s3.session_token.as_deref(), Some("vended-token"));
         assert!(s3.path_style_access);
 
-        // Without `client.region`, `s3.region` is used.
+        let manager = manager_for_s3("s3://bucket/", "eu-west-1", Some("cfg-ak"));
+        let storage_with_vended = LakeletIcebergStorage::new(manager.clone(), vended_s3, None);
+        let (vended_op, _) = storage_with_vended
+            .resolve("s3://bucket/warehouse/meta.json")
+            .unwrap();
+        assert_eq!(
+            storage_with_vended.vended_operators.lock().unwrap().len(),
+            1
+        );
+
+        // 2. When `use_vended_credentials = false` (or no vended keys are returned),
+        // resolution falls back to the global `StorageManager` scope match.
+        let storage_without_vended = LakeletIcebergStorage::new(manager.clone(), None, None);
+        let (cfg_op, _) = storage_without_vended
+            .resolve("s3://bucket/warehouse/meta.json")
+            .unwrap();
+        assert!(
+            storage_without_vended
+                .vended_operators
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!Arc::ptr_eq(&vended_op, &cfg_op));
+        assert!(Arc::ptr_eq(
+            &cfg_op,
+            &manager
+                .get_operator_for_location("s3://bucket/warehouse/meta.json")
+                .unwrap(),
+        ));
+
+        // 3. Without `client.region`, `s3.region` is used.
         let mut props = vended_pair.to_vec();
         props.push((S3_REGION, "us-east-1"));
-        let resolved = resolve_credentials(&storage::Storage::default(), &config(&props));
-        let s3 = resolved.s3_storage.unwrap();
+        let (vended_s3, _) = extract_vended_credentials(&config(&props));
+        let s3 = vended_s3.unwrap();
         assert_eq!(s3.region.as_deref(), Some("us-east-1"));
         assert!(s3.session_token.is_none());
         assert!(!s3.path_style_access);
 
-        // An incomplete pair is not vended, whether the secret is missing or
-        // blank; a region alone does not count either.
+        // 4. Incomplete pairs or non-credential catalog properties are not vended.
         for props in [
             vec![
                 (S3_ACCESS_KEY_ID, "vended-ak"),
@@ -529,22 +591,25 @@ mod tests {
                 (S3_ACCESS_KEY_ID, "vended-ak"),
                 (S3_SECRET_ACCESS_KEY, "   "),
             ],
+            vec![
+                ("token", "bearer-token"),
+                ("header.X-Iceberg-Access-Delegation", "vended-credentials"),
+                (S3_REGION, "us-east-1"),
+            ],
         ] {
-            let resolved = resolve_credentials(&storage::Storage::default(), &config(&props));
-            assert!(resolved.s3_storage.is_none(), "{props:?}");
+            let (vended_s3, vended_oss) = extract_vended_credentials(&config(&props));
+            assert!(vended_s3.is_none(), "{props:?}");
+            assert!(vended_oss.is_none(), "{props:?}");
         }
 
-        // The OSS pair is resolved independently of the s3 one.
-        let resolved = resolve_credentials(
-            &storage::Storage::default(),
-            &config(&[
-                (OSS_ACCESS_KEY_ID, "oss-ak"),
-                (OSS_ACCESS_KEY_SECRET, "oss-sk"),
-                (OSS_ENDPOINT, "https://oss-cn-hangzhou.aliyuncs.com"),
-            ]),
-        );
-        assert!(resolved.s3_storage.is_none());
-        let oss = resolved.oss_storage.unwrap();
+        // 5. The OSS pair is extracted independently of S3.
+        let (vended_s3, vended_oss) = extract_vended_credentials(&config(&[
+            (OSS_ACCESS_KEY_ID, "oss-ak"),
+            (OSS_ACCESS_KEY_SECRET, "oss-sk"),
+            (OSS_ENDPOINT, "https://oss-cn-hangzhou.aliyuncs.com"),
+        ]));
+        assert!(vended_s3.is_none());
+        let oss = vended_oss.unwrap();
         assert_eq!(
             oss.endpoint.as_deref(),
             Some("https://oss-cn-hangzhou.aliyuncs.com")
@@ -553,40 +618,72 @@ mod tests {
         assert_eq!(oss.secret_key.as_deref(), Some("oss-sk"));
         assert!(!oss.path_style_access);
 
-        // Our own catalog properties ride along in the same map and must not
-        // be mistaken for vended credentials.
-        let resolved = resolve_credentials(
-            &storage::Storage::default(),
-            &config(&[
-                ("token", "bearer-token"),
-                ("header.X-Iceberg-Access-Delegation", "vended-credentials"),
-                (S3_REGION, "us-east-1"),
-            ]),
+        // 6. `IcebergStorageFactory` respects `use_vended_credentials = false`.
+        let factory_disabled = IcebergStorageFactory::new(
+            manager_for_s3("s3://bucket/", "eu-west-1", Some("cfg-ak")),
+            false,
         );
-        assert!(resolved.s3_storage.is_none());
-        assert!(resolved.oss_storage.is_none());
+        assert!(factory_disabled.build(&config(&vended_pair)).is_ok());
     }
 
     #[test]
-    fn test_resolve_hdfs_needs_no_config_and_caches_operator() {
-        let storage = LakeletIcebergStorage::new(storage::Storage::default());
-        let (op, path) = storage
+    fn test_resolve_caches_operators_per_bucket_and_authority() {
+        let storage_manager = Arc::new(
+            StorageManager::from_configs(&StorageConfigs::from([
+                (
+                    "team_a".to_string(),
+                    LakeletStorageConfig::S3(S3Storage {
+                        region: Some("us-east-1".to_string()),
+                        access_key: Some("ak-a".to_string()),
+                        secret_key: Some("sk-a".to_string()),
+                        scopes: vec!["s3://bucket-a/".to_string()],
+                        ..Default::default()
+                    }),
+                ),
+                (
+                    "team_b".to_string(),
+                    LakeletStorageConfig::S3(S3Storage {
+                        region: Some("us-west-2".to_string()),
+                        access_key: Some("ak-b".to_string()),
+                        secret_key: Some("sk-b".to_string()),
+                        scopes: vec!["s3://bucket-b/".to_string()],
+                        ..Default::default()
+                    }),
+                ),
+            ]))
+            .unwrap(),
+        );
+
+        let storage = LakeletIcebergStorage::new(storage_manager, None, None);
+        let (op_a1, _) = storage
+            .resolve("s3://bucket-a/warehouse/metadata.json")
+            .unwrap();
+        let (op_a2, _) = storage
+            .resolve("s3a://bucket-a/warehouse/other.json")
+            .unwrap();
+        let (op_b, _) = storage
+            .resolve("s3://bucket-b/warehouse/metadata.json")
+            .unwrap();
+        assert!(Arc::ptr_eq(&op_a1, &op_a2));
+        assert!(!Arc::ptr_eq(&op_a2, &op_b));
+
+        let hdfs_storage =
+            LakeletIcebergStorage::new(Arc::new(StorageManager::default()), None, None);
+        let (op1, path) = hdfs_storage
             .resolve("hdfs://namenode:8020/warehouse/db/t/metadata.json")
             .unwrap();
-        assert_eq!(op.info().scheme(), "hdfs-native");
+        assert_eq!(op1.info().scheme(), "hdfs-native");
         assert_eq!(path, "warehouse/db/t/metadata.json");
-        assert_eq!(storage.operators.lock().unwrap().len(), 1);
 
-        // A second authority gets its own operator.
-        storage
+        let (op2, _) = hdfs_storage
             .resolve("hdfs://other:8020/warehouse/db/t/metadata.json")
             .unwrap();
-        assert_eq!(storage.operators.lock().unwrap().len(), 2);
+        assert!(!Arc::ptr_eq(&op1, &op2));
     }
 
     #[test]
     fn test_resolve_unsupported_scheme_errors() {
-        let storage = LakeletIcebergStorage::new(storage::Storage::default());
+        let storage = LakeletIcebergStorage::new(Arc::new(StorageManager::default()), None, None);
         let error = storage
             .resolve("gcs://bucket/warehouse/metadata.json")
             .unwrap_err();

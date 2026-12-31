@@ -17,28 +17,24 @@ use aws_sdk_glue::types::{DatabaseInput, Table};
 use datafusion::catalog::{AsyncCatalogProvider, AsyncSchemaProvider, TableProvider};
 use datafusion::common::{ResolvedTableReference, Result, SchemaReference, Statistics, exec_err};
 use datafusion::error::DataFusionError;
-use lakelet_storage::storage::Storage;
 use lakelet_storage::storage_utils::StorageUtils;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GlueCatalogConfig {
-    pub name: String,
-    #[serde(rename = "aws-glue-region")]
-    pub aws_glue_region: Option<String>,
-    #[serde(rename = "aws-glue-access-key")]
-    pub aws_glue_access_key: Option<String>,
-    #[serde(rename = "aws-glue-secret-key")]
-    pub aws_glue_secret_key: Option<String>,
-    #[serde(rename = "aws-glue-endpoint")]
-    pub aws_glue_endpoint: Option<String>,
-    #[serde(flatten, default, deserialize_with = "Storage::deserialize_flattened")]
-    pub storage: Storage,
+    pub region: Option<String>,
+    #[serde(rename = "access-key")]
+    pub access_key: Option<String>,
+    #[serde(rename = "secret-key")]
+    pub secret_key: Option<String>,
+    pub endpoint: Option<String>,
 }
 
 pub struct GlueCatalog {
+    catalog_name: String,
     lakelet_context: Arc<LakeletContext>,
     config: Arc<GlueCatalogConfig>,
     // Lazily built once; the catalog provider list caches GlueCatalog itself,
@@ -47,8 +43,13 @@ pub struct GlueCatalog {
 }
 
 impl GlueCatalog {
-    pub fn new(lakelet_context: Arc<LakeletContext>, config: Arc<GlueCatalogConfig>) -> Self {
+    pub fn new(
+        catalog_name: String,
+        lakelet_context: Arc<LakeletContext>,
+        config: Arc<GlueCatalogConfig>,
+    ) -> Self {
         Self {
+            catalog_name,
             lakelet_context,
             config,
             client: OnceCell::new(),
@@ -100,17 +101,15 @@ impl GlueCatalog {
     async fn build_glue_client(&self) -> Client {
         let config = &self.config;
         let mut aws_config = aws_config::defaults(aws_config::BehaviorVersion::latest());
-        if let (Some(access_key), Some(secret_key)) =
-            (&config.aws_glue_access_key, &config.aws_glue_secret_key)
-        {
+        if let (Some(access_key), Some(secret_key)) = (&config.access_key, &config.secret_key) {
             let credential_provider =
                 Credentials::new(access_key, secret_key, None, None, "Lakelet");
             aws_config = aws_config.credentials_provider(credential_provider);
         }
-        if let Some(region) = &config.aws_glue_region {
+        if let Some(region) = &config.region {
             aws_config = aws_config.region(Region::new(region.clone()));
         }
-        if let Some(endpoint) = &config.aws_glue_endpoint {
+        if let Some(endpoint) = &config.endpoint {
             aws_config = aws_config.endpoint_url(endpoint.clone());
         }
         let aws_config = aws_config.load().await;
@@ -128,7 +127,7 @@ impl AsyncCatalogProvider for GlueCatalog {
         Ok(Some(Arc::new(GlueSchema::new(
             glue_client,
             self.lakelet_context.clone(),
-            self.config.clone(),
+            self.catalog_name.clone(),
             schema_name.to_string(),
         ))))
     }
@@ -137,7 +136,7 @@ impl AsyncCatalogProvider for GlueCatalog {
 pub struct GlueSchema {
     glue_client: Client,
     lakelet_context: Arc<LakeletContext>,
-    config: Arc<GlueCatalogConfig>,
+    catalog_name: String,
     schema_name: String,
 }
 
@@ -145,13 +144,13 @@ impl GlueSchema {
     pub fn new(
         glue_client: Client,
         lakelet_context: Arc<LakeletContext>,
-        config: Arc<GlueCatalogConfig>,
+        catalog_name: String,
         schema_name: String,
     ) -> Self {
         Self {
             glue_client,
             lakelet_context,
-            config,
+            catalog_name,
             schema_name,
         }
     }
@@ -187,7 +186,7 @@ impl AsyncSchemaProvider for GlueSchema {
         };
 
         let table_reference = ResolvedTableReference {
-            catalog: self.config.name.as_str().into(),
+            catalog: self.catalog_name.as_str().into(),
             schema: self.schema_name.as_str().into(),
             table: glue_table.name.as_str().into(),
         };
@@ -273,7 +272,6 @@ impl AsyncSchemaProvider for GlueSchema {
             table_reference,
             glue_table_properties,
             table_format,
-            self.config.storage.clone(),
         )
         .with_metadata_table_type(metadata_table_type)
         .with_hive_storage_info(hive_storage_info)
@@ -356,7 +354,7 @@ impl LakeletCatalogProvider for GlueCatalog {
         tables.sort_by_key(|table| table.table_type != TableType::ViewTable);
         for table in tables {
             let name = ResolvedTableReference {
-                catalog: self.config.name.as_str().into(),
+                catalog: self.catalog_name.as_str().into(),
                 schema: db.into(),
                 table: table.table_name.into(),
             };
@@ -372,7 +370,10 @@ impl LakeletCatalogProvider for GlueCatalog {
             && let Some(location) = output.database().and_then(|d| d.location_uri())
         {
             let dir_location = format!("{}/", location.trim_end_matches('/'));
-            if let Err(e) = StorageUtils::delete(&self.config.storage, &dir_location, false).await {
+            if let Err(e) =
+                StorageUtils::delete(&self.lakelet_context.storage_manager, &dir_location, false)
+                    .await
+            {
                 eprintln!("Warning: could not delete empty schema directory {location}: {e}");
             }
         }
@@ -397,7 +398,8 @@ impl LakeletCatalogProvider for GlueCatalog {
                 .filter(|s| !s.is_empty())
         {
             let dir_location = format!("{}/", location.trim_end_matches('/'));
-            StorageUtils::delete(&self.config.storage, &dir_location, true).await?;
+            StorageUtils::delete(&self.lakelet_context.storage_manager, &dir_location, true)
+                .await?;
         }
         Ok(())
     }
@@ -481,24 +483,24 @@ mod tests {
 
     #[test]
     fn parse_glue_catalog_config() {
-        let config: GlueCatalogConfig = toml::from_str(
+        let config: GlueCatalogConfig = serde_saphyr::from_str(
             r#"
-            name = "glue_local"
-            aws-glue-region = "us-east-1"
-            aws-glue-access-key = "access-key"
-            aws-glue-secret-key = "secret-key"
-            aws-glue-endpoint = "http://127.0.0.1:4566"
-            "#,
+region: "us-east-1"
+access-key: "access-key"
+secret-key: "secret-key"
+endpoint: "http://127.0.0.1:4566"
+"#,
         )
         .unwrap();
 
-        assert_eq!(config.name, "glue_local");
-        assert_eq!(config.aws_glue_region.as_deref(), Some("us-east-1"));
-        assert_eq!(config.aws_glue_access_key.as_deref(), Some("access-key"));
-        assert_eq!(config.aws_glue_secret_key.as_deref(), Some("secret-key"));
-        assert_eq!(
-            config.aws_glue_endpoint.as_deref(),
-            Some("http://127.0.0.1:4566")
+        assert_eq!(config.region.as_deref(), Some("us-east-1"));
+        assert_eq!(config.access_key.as_deref(), Some("access-key"));
+        assert_eq!(config.secret_key.as_deref(), Some("secret-key"));
+        assert_eq!(config.endpoint.as_deref(), Some("http://127.0.0.1:4566"));
+
+        // Legacy prefixed keys are rejected.
+        assert!(
+            serde_saphyr::from_str::<GlueCatalogConfig>("aws-glue-region: us-east-1\n").is_err()
         );
     }
 }

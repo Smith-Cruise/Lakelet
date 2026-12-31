@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 
 use crate::catalog::{LakeletCatalogProvider, TableMeta, TableType};
 use crate::table_format::iceberg::iceberg_file_io::IcebergStorageFactory;
-use lakelet_storage::storage::Storage;
+use lakelet_storage::storage::StorageManager;
 
 // Upstream exports constants for `uri` and `warehouse` only.
 /// Bearer token forwarded to the REST catalog.
@@ -25,25 +25,29 @@ const REST_CATALOG_PROP_TOKEN: &str = "token";
 const ACCESS_DELEGATION_HEADER_PROP: &str = "header.X-Iceberg-Access-Delegation";
 const VENDED_CREDENTIALS: &str = "vended-credentials";
 
+const fn default_vended_credentials() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IcebergRestCatalogConfig {
-    pub name: String,
     pub uri: String,
     pub warehouse: Option<String>,
     pub token: Option<String>,
-    #[serde(flatten, default, deserialize_with = "Storage::deserialize_flattened")]
-    pub storage: Storage,
+    #[serde(rename = "vended-credentials", default = "default_vended_credentials")]
+    pub vended_credentials: bool,
 }
 
 impl IcebergRestCatalogConfig {
     fn properties(&self) -> HashMap<String, String> {
-        let mut props = HashMap::from([
-            (REST_CATALOG_PROP_URI.into(), self.uri.clone()),
-            (
+        let mut props = HashMap::from([(REST_CATALOG_PROP_URI.into(), self.uri.clone())]);
+        if self.vended_credentials {
+            props.insert(
                 ACCESS_DELEGATION_HEADER_PROP.into(),
                 VENDED_CREDENTIALS.into(),
-            ),
-        ]);
+            );
+        }
         if let Some(warehouse) = &self.warehouse {
             props.insert(REST_CATALOG_PROP_WAREHOUSE.into(), warehouse.clone());
         }
@@ -64,14 +68,22 @@ fn namespace_from_schema(name: &str) -> Result<NamespaceIdent> {
 }
 
 pub(crate) struct IcebergRestCatalog {
+    catalog_name: String,
     config: Arc<IcebergRestCatalogConfig>,
+    storage_manager: Arc<StorageManager>,
     inner_catalog: Arc<OnceCell<Arc<dyn Catalog>>>,
 }
 
 impl IcebergRestCatalog {
-    pub(crate) fn new(config: Arc<IcebergRestCatalogConfig>) -> Self {
+    pub(crate) fn new(
+        catalog_name: String,
+        config: Arc<IcebergRestCatalogConfig>,
+        storage_manager: Arc<StorageManager>,
+    ) -> Self {
         Self {
+            catalog_name,
             config,
+            storage_manager,
             inner_catalog: Arc::new(OnceCell::new()),
         }
     }
@@ -81,9 +93,10 @@ impl IcebergRestCatalog {
             .get_or_try_init(|| async {
                 let client = RestCatalogBuilder::default()
                     .with_storage_factory(Arc::new(IcebergStorageFactory::new(
-                        self.config.storage.clone(),
+                        self.storage_manager.clone(),
+                        self.config.vended_credentials,
                     )))
-                    .load(&self.config.name, self.config.properties())
+                    .load(&self.catalog_name, self.config.properties())
                     .await
                     .map_err(to_datafusion_error)?;
                 Ok(Arc::new(client) as Arc<dyn Catalog>)
@@ -147,7 +160,7 @@ impl AsyncCatalogProvider for IcebergRestCatalog {
         }
         Ok(Some(Arc::new(IcebergSchema {
             inner_catalog: client,
-            catalog_name: self.config.name.clone(),
+            catalog_name: self.catalog_name.clone(),
             namespace,
         })))
     }

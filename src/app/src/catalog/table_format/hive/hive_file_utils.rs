@@ -67,7 +67,7 @@ pub(super) async fn list_files(
     let relative_path = location_to_object_store_path(directory_full_location)?;
     let cache_key = TableScopedPath {
         table: None,
-        path: relative_path.clone(),
+        path: Path::from(directory_full_location),
     };
 
     let list_files_cache = state.runtime_env().cache_manager.get_list_files_cache();
@@ -271,6 +271,27 @@ mod tests {
             cached_files[0].location.as_ref(),
             "table/dt=2024-01-01/file1.parquet"
         );
+
+        // Two buckets sharing the same relative directory path must not collide
+        // in the shared listing cache.
+        let store_a: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let store_b: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        put_test_object(&store_a, "same/dir/a.parquet", b"a").await;
+        put_test_object(&store_b, "same/dir/a.parquet", b"a").await;
+        put_test_object(&store_b, "same/dir/b.parquet", b"b").await;
+
+        let files_a = list_files(&state, &store_a, "s3://bucketha/same/dir/")
+            .await
+            .unwrap();
+        assert_eq!(files_a.len(), 1);
+        assert_eq!(files_a[0].location.as_ref(), "same/dir/a.parquet");
+
+        let files_b = list_files(&state, &store_b, "s3://buckethb/same/dir/")
+            .await
+            .unwrap();
+        let mut paths_b: Vec<&str> = files_b.iter().map(|f| f.location.as_ref()).collect();
+        paths_b.sort();
+        assert_eq!(paths_b, vec!["same/dir/a.parquet", "same/dir/b.parquet"]);
     }
 
     #[tokio::test]

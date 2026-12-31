@@ -20,7 +20,7 @@ use crate::table_format::hive::hive_table_provider::HiveTableProvider;
 use crate::table_format::metadata_table::MetadataTableType;
 use datafusion::catalog::TableProvider;
 use datafusion::common::{DataFusionError, Result};
-use lakelet_storage::storage::Storage;
+use lakelet_storage::storage::StorageManager;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
@@ -32,14 +32,17 @@ impl HiveTableProviderFactory {
         info: HiveStorageInfo,
         partitions: Vec<HivePartition>,
         metadata_table_type: Option<MetadataTableType>,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
         io_handle: Handle,
         table_definition: String,
     ) -> Result<Arc<dyn TableProvider>> {
         match metadata_table_type {
             Some(MetadataTableType::DataFiles) => {
-                let provider =
-                    HiveDataFilesMetadataTableProvider::new(table_location, partitions, storage);
+                let provider = HiveDataFilesMetadataTableProvider::new(
+                    table_location,
+                    partitions,
+                    storage_manager,
+                );
                 Ok(Arc::new(provider))
             }
             Some(MetadataTableType::Partitions) => {
@@ -48,7 +51,7 @@ impl HiveTableProviderFactory {
                     table_location,
                     partition_fields,
                     partitions,
-                    storage,
+                    storage_manager,
                 );
                 Ok(Arc::new(provider))
             }
@@ -61,7 +64,7 @@ impl HiveTableProviderFactory {
                     table_location,
                     info,
                     partitions,
-                    storage,
+                    storage_manager,
                     io_handle,
                     table_definition,
                 );

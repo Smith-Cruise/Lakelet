@@ -8,7 +8,7 @@ use crate::table_format::metadata_table::MetadataTableType;
 use crate::table_format::paimon::single_table_catalog::SingleTablePaimonCatalog;
 use datafusion::catalog::{SchemaProvider, TableProvider};
 use datafusion::common::{DataFusionError, ResolvedTableReference, Result};
-use lakelet_storage::storage::Storage;
+use lakelet_storage::storage::StorageManager;
 use paimon::catalog::Identifier;
 use paimon::io::FileIO;
 use paimon::table::{SchemaManager, Table};
@@ -23,9 +23,10 @@ impl PaimonTableProviderFactory {
         table_reference: ResolvedTableReference,
         table_location: String,
         metadata_table_type: Option<MetadataTableType>,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
     ) -> Result<Arc<dyn TableProvider>> {
-        let file_io_properties = storage.build_paimon_file_io_properties();
+        let file_io_properties =
+            storage_manager.build_paimon_file_io_properties_for_location(&table_location);
         let file_io = build_file_io(&table_location, file_io_properties)?;
         let schema = SchemaManager::new(file_io.clone(), table_location.clone())
             .latest()

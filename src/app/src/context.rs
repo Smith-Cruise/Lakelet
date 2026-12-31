@@ -3,6 +3,7 @@ use crate::catalog::{CatalogConfigs, CatalogManager};
 use datafusion::common::Result;
 use datafusion::error::DataFusionError;
 use lakelet_common::runtime::RuntimeManager;
+use lakelet_storage::storage::{StorageConfigs, StorageManager};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::Arc;
@@ -10,13 +11,14 @@ use sysinfo::System;
 
 const DEFAULT_MEMORY_LIMIT_PERCENT: u64 = 80;
 const MEMORY_LIMIT_CONFIG_HINT: &str =
-    "set 'memory-limit' explicitly under [server] in the configuration file";
+    "set 'memory-limit' explicitly under 'server' in the configuration file";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LakeletConfig {
     #[serde(rename = "server")]
     pub server_config: Option<ServerConfig>,
+    pub storage: Option<StorageConfigs>,
     pub catalog: Option<CatalogConfigs>,
 }
 
@@ -153,6 +155,7 @@ fn parse_memory_size(size: &str) -> std::result::Result<usize, String> {
 #[derive(Clone)]
 pub struct LakeletContext {
     pub server_config: ServerConfig,
+    pub storage_manager: Arc<StorageManager>,
     pub catalog_manager: Arc<CatalogManager>,
     pub statistics_manager: Arc<StatisticsManager>,
     pub runtime_manager: Arc<RuntimeManager>,
@@ -164,6 +167,7 @@ impl Default for LakeletContext {
     fn default() -> Self {
         Self {
             server_config: ServerConfig::default(),
+            storage_manager: Arc::new(StorageManager::default()),
             catalog_manager: Arc::new(CatalogManager::new()),
             statistics_manager: Arc::new(StatisticsManager::default()),
             runtime_manager: Arc::new(RuntimeManager::default()),
@@ -180,15 +184,18 @@ impl LakeletContext {
         };
 
         let config = std::fs::read_to_string(config_path)?;
-        let lakelet_config: LakeletConfig = toml::from_str(&config).map_err(|e| {
+        let lakelet_config: LakeletConfig = serde_saphyr::from_str(&config).map_err(|e| {
             DataFusionError::Configuration(format!("Failed to parse config: {}", e))
         })?;
+        let storage_manager =
+            StorageManager::from_configs(&lakelet_config.storage.unwrap_or_default())?;
         let mut catalog_manager = CatalogManager::new();
         catalog_manager.load_catalogs(&lakelet_config.catalog.unwrap_or_default())?;
         let server_config = lakelet_config.server_config.unwrap_or_default();
         // todo simplify code, try to reuse LakeletContext::default()
         Ok(Self {
             server_config,
+            storage_manager: Arc::new(storage_manager),
             catalog_manager: Arc::new(catalog_manager),
             statistics_manager: Arc::new(StatisticsManager::default()),
             runtime_manager: Arc::new(RuntimeManager::default()),
@@ -204,11 +211,11 @@ mod tests {
 
     #[test]
     fn reject_unknown_config_key() {
-        let error = toml::from_str::<LakeletConfig>(
+        let error = serde_saphyr::from_str::<LakeletConfig>(
             r#"
-            [server]
-            server-prt = 32010
-            "#,
+server:
+  server-prt: 32010
+"#,
         )
         .err()
         .expect("unknown config keys should be rejected");
@@ -217,13 +224,37 @@ mod tests {
     }
 
     #[test]
+    fn parse_demo_yaml_config() {
+        let demo = include_str!("../../../config_demo.yaml");
+        let config: LakeletConfig = serde_saphyr::from_str(demo).unwrap();
+        let storage_manager =
+            StorageManager::from_configs(&config.storage.unwrap_or_default()).unwrap();
+        assert!(
+            storage_manager
+                .get_operator_for_location("s3://bucket/warehouse/db/t")
+                .is_ok()
+        );
+        let mut catalog_manager = CatalogManager::new();
+        catalog_manager
+            .load_catalogs(&config.catalog.unwrap_or_default())
+            .unwrap();
+        assert!(catalog_manager.catalog_exists("glue_catalog"));
+        assert!(catalog_manager.catalog_exists("hms_catalog"));
+        assert!(catalog_manager.catalog_exists("paimon_fs_catalog"));
+        assert!(catalog_manager.catalog_exists("iceberg_hadoop_catalog"));
+        assert!(catalog_manager.catalog_exists("iceberg_rest_catalog"));
+        assert!(catalog_manager.catalog_exists("tpch_catalog"));
+        assert!(catalog_manager.catalog_exists("tpcds_catalog"));
+    }
+
+    #[test]
     fn parse_server_config_from_server_table() {
         for memory_limit in ["4g", "4gb", "4GB"] {
-            let config: LakeletConfig = toml::from_str(&format!(
+            let config: LakeletConfig = serde_saphyr::from_str(&format!(
                 r#"
-                [server]
-                memory-limit = "{memory_limit}"
-                "#
+server:
+  memory-limit: "{memory_limit}"
+"#
             ))
             .unwrap();
 
@@ -273,22 +304,22 @@ mod tests {
 
     #[test]
     fn parse_server_config() {
-        let config: LakeletConfig = toml::from_str(
+        let config: LakeletConfig = serde_saphyr::from_str(
             r#"
-            [server]
-            server-port = 12345
-            "#,
+server:
+  server-port: 12345
+"#,
         )
         .unwrap();
 
         let server_config = config.server_config.unwrap();
         assert_eq!(server_config.server_port, 12345);
 
-        let config: LakeletConfig = toml::from_str(
+        let config: LakeletConfig = serde_saphyr::from_str(
             r#"
-            [server]
-            memory-limit = "1gb"
-            "#,
+server:
+  memory-limit: "1gb"
+"#,
         )
         .unwrap();
 

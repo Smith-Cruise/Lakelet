@@ -363,7 +363,7 @@ Run queries, explore tables and execute scripts from your terminal.
 </div>
 </div>
 <div class="ll-term__body">
-<pre class="ll-term__panel" id="cli-panel-explore" role="tabpanel" aria-labelledby="cli-tab-explore" tabindex="0"><span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --config config.toml</span>
+<pre class="ll-term__panel" id="cli-panel-explore" role="tabpanel" aria-labelledby="cli-tab-explore" tabindex="0"><span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --config config.yaml</span>
 <span class="ll-t-dim">Enter SQL ending with &#x27;;&#x27;. Type &#x27;quit;&#x27; to disconnect.</span>
 <span class="ll-t-gap"></span>
 <span class="ll-t-p">sql&gt; </span><span class="ll-t-kw">show catalogs</span>;
@@ -424,7 +424,7 @@ Run queries, explore tables and execute scripts from your terminal.
 <pre class="ll-term__panel" id="cli-panel-script" role="tabpanel" aria-labelledby="cli-tab-script" tabindex="0" hidden><span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --version</span>
 Lakelet: compiled with a0f747f 2026-09-21 13:47:20 UTC
 <span class="ll-t-gap"></span>
-<span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --config config.toml --command &quot;show catalogs;&quot;</span>
+<span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --config config.yaml --command &quot;show catalogs;&quot;</span>
 <span class="ll-t-box">+--------------+--------------+</span>
 <span class="ll-t-box">|</span><span class="ll-t-h"> catalog_name </span><span class="ll-t-box">|</span><span class="ll-t-h"> catalog_type </span><span class="ll-t-box">|</span>
 <span class="ll-t-box">+--------------+--------------+</span>
@@ -439,7 +439,7 @@ Lakelet: compiled with a0f747f 2026-09-21 13:47:20 UTC
 <span class="ll-t-kw">use</span> glue_catalog.tpch_sf300;
 <span class="ll-t-kw">select</span> <span class="ll-t-kw">count</span>(*) <span class="ll-t-kw">as</span> n_orders <span class="ll-t-kw">from</span> orders;
 <span class="ll-t-gap"></span>
-<span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --config config.toml --file daily.sql</span>
+<span class="ll-t-dim">$</span> <span class="ll-t-cmd">./lakelet --config config.yaml --file daily.sql</span>
 <span class="ll-t-dim">0 row(s) fetched. </span>
 <span class="ll-t-dim">Elapsed 0.001 seconds.</span>
 <span class="ll-t-gap"></span>

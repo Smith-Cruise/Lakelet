@@ -157,7 +157,6 @@ mod tests {
     use datafusion::arrow::datatypes::DataType as ArrowDataType;
     use datafusion::arrow::util::display::array_value_to_string;
     use datafusion::execution::runtime_env::RuntimeEnv;
-    use lakelet_storage::storage::Storage;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -184,14 +183,18 @@ mod tests {
     async fn test_paimon_vector_search() {
         let temp_dir = tempfile::TempDir::new().unwrap();
         let config = PaimonFSCatalogConfig {
-            name: "paimon_fs_1".to_string(),
             warehouse: temp_dir.path().to_str().unwrap().to_string(),
-            storage: Storage::default(),
         };
 
         let lakelet_context = Arc::new(LakeletContext::default());
-        let catalog =
-            Arc::new(PaimonFSCatalog::try_new(lakelet_context.clone(), Arc::new(config)).unwrap());
+        let catalog = Arc::new(
+            PaimonFSCatalog::try_new(
+                "paimon_fs_1".to_string(),
+                lakelet_context.clone(),
+                Arc::new(config),
+            )
+            .unwrap(),
+        );
         let session = ExtendedSessionContext::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (

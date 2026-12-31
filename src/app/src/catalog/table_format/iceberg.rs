@@ -10,7 +10,7 @@ use iceberg::io::{FileIO, FileIOBuilder};
 use iceberg::table::StaticTable;
 use iceberg::{NamespaceIdent, TableIdent};
 use iceberg_datafusion::metadata::IcebergMetadataTableProvider;
-use lakelet_storage::storage::{Storage, parse_location_schema_authority};
+use lakelet_storage::storage::StorageManager;
 use std::sync::Arc;
 
 pub(crate) mod iceberg_file_io;
@@ -39,9 +39,9 @@ impl IcebergTableProviderFactory {
         table_location: String,
         metadata_location: String,
         metadata_table_type: Option<MetadataTableType>,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
     ) -> Result<Arc<dyn TableProvider>> {
-        let file_io = build_file_io(&metadata_location, &storage)?;
+        let file_io = build_file_io(&metadata_location, &storage_manager)?;
 
         let iceberg_identifier: TableIdent = TableIdent {
             namespace: NamespaceIdent::new(table_reference.schema.to_string()),
@@ -71,13 +71,15 @@ impl IcebergTableProviderFactory {
     }
 }
 
-fn build_file_io(metadata_location: &str, storage: &Storage) -> Result<FileIO> {
-    // Validate the scheme and the backend config up front so table loading
-    // fails with a clear error instead of the first lazy file access. The
-    // operator itself is discarded: `IcebergStorageFactory` creates one per
-    // authority on demand.
-    let (scheme, authority) = parse_location_schema_authority(metadata_location)?;
-    storage.build_operator(&scheme, &authority)?;
+fn build_file_io(metadata_location: &str, storage_manager: &Arc<StorageManager>) -> Result<FileIO> {
+    // Validate the scheme and backend config up front so table loading fails
+    // with a clear error instead of on the first lazy file access; the built
+    // operator is cached in `storage_manager` for subsequent reuse.
+    storage_manager.get_operator_for_location(metadata_location)?;
 
-    Ok(FileIOBuilder::new(Arc::new(IcebergStorageFactory::new(storage.clone()))).build())
+    Ok(FileIOBuilder::new(Arc::new(IcebergStorageFactory::new(
+        Arc::clone(storage_manager),
+        false,
+    )))
+    .build())
 }

@@ -94,16 +94,16 @@ fi
 install -m 755 "$tmpdir/lakelet" "$dest"
 
 # Ship the example configuration too, so the documented
-# `cp config_demo.toml config.toml` step works outside a cloned repository.
-if [ ! -e "$INSTALL_DIR/config_demo.toml" ]; then
-    install -m 644 "$tmpdir/config_demo.toml" "$INSTALL_DIR/config_demo.toml"
+# `cp config_demo.yaml config.yaml` step works outside a cloned repository.
+if [ ! -e "$INSTALL_DIR/config_demo.yaml" ]; then
+    install -m 644 "$tmpdir/config_demo.yaml" "$INSTALL_DIR/config_demo.yaml"
 fi
 
 info "Installed to $dest"
 info "$("$dest" --version)"
 info "Get started:"
 printf '      %s\n' \
-    "cp config_demo.toml config.toml   # then edit it for your catalog" \
+    "cp config_demo.yaml config.yaml   # then edit it for your catalog" \
     "https://lakelet.dev/getting-started/" >&2
 printf '      %s\n' \
     "Move it onto your PATH for global use, e.g. mv $dest ~/.local/bin/" >&2

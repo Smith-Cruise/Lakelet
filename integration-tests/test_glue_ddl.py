@@ -16,7 +16,7 @@ class GlueDdlTest(unittest.TestCase):
 
     def query(self, sql, *, error=None):
         binary = os.environ.get("LAKELET_BIN", REPO_ROOT / "target/debug/lakelet")
-        config = REPO_ROOT / "integration-tests/lakelet-integration.toml"
+        config = REPO_ROOT / "integration-tests/lakelet-integration.yaml"
         result = subprocess.run([binary, "--config", config, "--command", sql],
                                 capture_output=True, text=True)
         if error:

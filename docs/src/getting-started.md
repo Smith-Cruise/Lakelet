@@ -49,37 +49,33 @@ cargo build --release
 Copy the example configuration and edit it for your environment:
 
 ```bash
-cp config_demo.toml config.toml
+cp config_demo.yaml config.yaml
 ```
 
 A configuration file can contain the following top-level sections:
 
 | Section | Required | Description |
 | --- | --- | --- |
-| `[server]` | No | Server-wide settings. |
-| `[[catalog.hms]]` | No | A Hive Metastore catalog. |
-| `[[catalog.glue]]` | No | An AWS Glue catalog. |
-| `[[catalog.paimon-fs]]` | No | A Paimon filesystem catalog. |
-| `[[catalog.iceberg-hadoop]]` | No | An Iceberg Hadoop warehouse. |
-| `[[catalog.iceberg-rest]]` | No | An Iceberg REST catalog. |
-| `[[catalog.tpch]]` | No | Generated TPC-H data. |
-| `[[catalog.tpcds]]` | No | Generated TPC-DS data. |
+| `server` | No | Server-wide settings. |
+| `storage` | No | Object-store credentials and endpoints matched by bucket or scheme (`scopes`). |
+| `catalog` | No | Catalog definitions keyed by catalog name (`hms`, `glue`, `paimon-fs`, `iceberg-hadoop`, `iceberg-rest`, `tpch`, `tpcds`). |
 
 The built-in `internal` catalog is always available,
 even when no external catalog is configured.
 
-To try Lakelet without an external data source, add the TPC-H catalog to your
-configuration.
+To try Lakelet without an external data source, add a TPC-H catalog to your
+configuration:
 
-```toml
-[[catalog.tpch]]
-name = "tpch"
+```yaml
+catalog:
+  tpch:
+    type: tpch
 ```
 
 Start the CLI and query the TPC-H data:
 
 ```bash
-./lakelet --config config.toml --command "SELECT * FROM tpch.sf1.nation LIMIT 10;"
+./lakelet --config config.yaml --command "SELECT * FROM tpch.sf1.nation LIMIT 10;"
 ```
 
 See [TPC-H](catalogs/tpch.md) and [TPC-DS](catalogs/tpcds.md) for available tables
@@ -87,19 +83,32 @@ and scales.
 
 The following is a minimal HMS configuration:
 
-```toml
-[[catalog.hms]]
-name = "hms"
-metastore-uri = "127.0.0.1:9083"
+```yaml
+catalog:
+  hms:
+    type: hms
+    metastore-uri: "127.0.0.1:9083"
 ```
 
-Add an `s3-storage` or `oss-storage` entry to the catalog when its tables use object storage:
+Add a top-level `storage` entry with matching `scopes` when tables use
+authenticated object storage:
 
-```toml
-[[catalog.hms]]
-name = "hms"
-metastore-uri = "127.0.0.1:9083"
-s3-storage = { region = "us-east-1", endpoint = "http://127.0.0.1:9000", access-key = "admin", secret-key = "password", path-style-access = true }
+```yaml
+storage:
+  local_minio:
+    type: s3
+    region: "us-east-1"
+    endpoint: "http://127.0.0.1:9000"
+    access-key: "admin"
+    secret-key: "password"
+    path-style-access: true
+    scopes:
+      - "s3://bucket/"
+
+catalog:
+  hms:
+    type: hms
+    metastore-uri: "127.0.0.1:9083"
 ```
 
 See [Server](server.md), [Catalog](catalogs/index.md), and [Storage](storage.md) for
@@ -110,7 +119,7 @@ the complete configuration reference.
 Pass the configuration file with `--config`:
 
 ```bash
-./lakelet --config config.toml
+./lakelet --config config.yaml
 ```
 
 The configuration file is required for normal execution.
@@ -126,8 +135,8 @@ a smaller result.
 To run one statement or a SQL file and exit:
 
 ```bash
-./lakelet --config config.toml --command "SHOW CATALOGS;"
-./lakelet --config config.toml --file query.sql
+./lakelet --config config.yaml --command "SHOW CATALOGS;"
+./lakelet --config config.yaml --file query.sql
 ```
 
 `--command` and `--file` do not apply the interactive 1000-row preview limit.
@@ -141,7 +150,7 @@ Start Lakelet with `--server` to use the web UI or connect through
 including from an ADBC client. Both use the same port.
 
 ```bash
-lakelet --config config.toml --server
+lakelet --config config.yaml --server
 ```
 
 ```text
@@ -150,7 +159,7 @@ Lakelet server is running
   Web UI      http://localhost:32010
 ```
 
-The port is `server-port` under `[server]` (default 32010).
+The port is `server-port` under `server` (default 32010).
 
 ### Web UI
 

@@ -15,12 +15,14 @@ class IcebergHadoopTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             warehouse = Path(tmp).resolve() / "local warehouse"
-            config = Path(tmp) / "config.toml"
+            config = Path(tmp) / "config.yaml"
 
             def configure(location):
                 config.write_text(
-                    '[[catalog.iceberg-hadoop]]\nname = "lake"\n'
-                    f'warehouse = {json.dumps(str(location))}\n'
+                    "catalog:\n"
+                    "  lake:\n"
+                    "    type: iceberg-hadoop\n"
+                    f"    warehouse: {json.dumps(str(location))}\n"
                 )
 
             def query(sql):

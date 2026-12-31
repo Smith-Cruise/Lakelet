@@ -4,34 +4,39 @@ icon: lucide/database
 
 # Catalog
 
-Lakelet supports these catalogs:
+Lakelet supports these catalogs under the top-level `catalog` mapping, where
+each key is the unique catalog name used in SQL and `type` selects the catalog
+implementation:
 
-- [HMS](hms.md)
-- [Glue](glue.md)
-- [Paimon FileSystem](paimon-filesystem.md)
-- [Iceberg Hadoop](iceberg-hadoop.md)
-- [Iceberg REST](iceberg-rest.md)
-- [TPC-H](tpch.md)
-- [TPC-DS](tpcds.md)
+- [HMS](hms.md) (`type: hms`)
+- [Glue](glue.md) (`type: glue`)
+- [Paimon FileSystem](paimon-filesystem.md) (`type: paimon-fs`)
+- [Iceberg Hadoop](iceberg-hadoop.md) (`type: iceberg-hadoop`)
+- [Iceberg REST](iceberg-rest.md) (`type: iceberg-rest`)
+- [TPC-H](tpch.md) (`type: tpch`)
+- [TPC-DS](tpcds.md) (`type: tpcds`)
 
-You can attach [storage block](../storage.md) if you want to access authenticated object store.
+Configure object-store credentials separately under the top-level
+[storage](../storage.md) section; Lakelet automatically matches table locations
+against configured `scopes`.
 
 TPC-H and TPC-DS provide generated, read-only data and require no external storage.
 
 ## Multiple Catalogs
 
-Add a separate configuration block for each catalog.
+Add one entry per catalog under `catalog`:
 
-```toml
-[[catalog.hms]]
-name = "hms_dev"
-metastore-uri = "127.0.0.1:9083"
+```yaml
+catalog:
+  hms_dev:
+    type: hms
+    metastore-uri: "127.0.0.1:9083"
 
-[[catalog.hms]]
-name = "hms_prod"
-metastore-uri = "hms.example.com:9083"
+  hms_prod:
+    type: hms
+    metastore-uri: "hms.example.com:9083"
 
-[[catalog.paimon-fs]]
-name = "paimon_lake"
-warehouse = "s3://bucket/warehouse"
+  paimon_lake:
+    type: paimon-fs
+    warehouse: "s3://bucket/warehouse"
 ```
