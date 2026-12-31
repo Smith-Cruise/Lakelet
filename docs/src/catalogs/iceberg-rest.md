@@ -52,8 +52,11 @@ catalog:
 
 Lakelet resolves credentials per location in this order:
 
-1. Credentials vended by the REST catalog, when `vended-credentials` is `true`
-   (the default) and the catalog returns credentials for the table.
-2. Top-level [storage](../storage.md) entries matched by longest prefix in `scopes`.
+1. Credentials vended by the REST catalog in the table `config` response, when
+   `vended-credentials` is `true` (the default) and the response includes
+   credentials for the table. Prefix-scoped `storage-credentials` entries are
+   not currently used.
+2. Top-level [storage](../storage.md) entries matched by bucket or scheme in
+   `scopes`.
 3. The cloud provider's default credential chain (environment variables, shared
    profile, or instance metadata), when neither of the above applies.

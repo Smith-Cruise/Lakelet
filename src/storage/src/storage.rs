@@ -30,27 +30,35 @@ pub enum StorageConfig {
 
 pub type StorageConfigs = HashMap<String, StorageConfig>;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ScopeEntry {
-    storage_idx: usize,
-    prefix_path: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StorageSchema {
+    S3,
+    Oss,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct OperatorCacheKey {
-    // maybe no StorageConfig, like hdfs://
-    storage_idx: Option<usize>,
-    prefix_path: String,
+impl StorageSchema {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::S3 => S3_SCHEMA,
+            Self::Oss => OSS_SCHEMA,
+        }
+    }
 }
 
 /// Manages top-level object-store credentials and resolves them for locations
-/// via case-sensitive literal longest-prefix matching on configured `scopes`.
+/// by exact bucket match first, then scheme-wide fallback (`s3://` / `oss://`).
+///
+/// Sub-bucket path prefixes are rejected at startup so every `(scheme, bucket)`
+/// resolves to a single storage configuration across all table formats and
+/// DataFusion's `ObjectStoreRegistry`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StorageManager {
     storage_configs: Vec<StorageConfig>,
-    scope_entries: Vec<ScopeEntry>,
+    /// Maps canonical scope (`s3://`, `oss://`, `s3://<bucket>`, `oss://<bucket>`)
+    /// to its index in `storage_configs`.
+    scope_indices: HashMap<String, usize>,
     #[serde(skip)]
-    cached_operators: Arc<Mutex<HashMap<OperatorCacheKey, Arc<Operator>>>>,
+    cached_operators: Arc<Mutex<HashMap<String, Arc<Operator>>>>,
 }
 
 impl StorageManager {
@@ -58,9 +66,9 @@ impl StorageManager {
         let mut sorted: Vec<(&String, &StorageConfig)> = configs.iter().collect();
         sorted.sort_by_key(|(left, _)| *left);
 
-        let mut seen_scopes: HashMap<&str, &str> = HashMap::new();
+        let mut seen_scopes: HashMap<String, (&str, &str)> = HashMap::new();
         let mut storage_configs = Vec::with_capacity(sorted.len());
-        let mut scope_entries = Vec::new();
+        let mut scope_indices = HashMap::new();
 
         for (storage_idx, (name, config)) in sorted.into_iter().enumerate() {
             if name.trim().is_empty() {
@@ -69,9 +77,9 @@ impl StorageManager {
                 ));
             }
 
-            let scopes = match config {
-                StorageConfig::S3(s3) => &s3.scopes,
-                StorageConfig::Oss(oss) => &oss.scopes,
+            let (backend, scopes) = match config {
+                StorageConfig::S3(s3) => (StorageSchema::S3, &s3.scopes),
+                StorageConfig::Oss(oss) => (StorageSchema::Oss, &oss.scopes),
             };
 
             if scopes.is_empty() {
@@ -81,33 +89,23 @@ impl StorageManager {
             }
 
             for scope in scopes {
-                match config {
-                    StorageConfig::S3(_) => {
-                        if !scope.starts_with("s3://") && !scope.starts_with("s3a://") {
-                            return Err(DataFusionError::Configuration(format!(
-                                "invalid scope '{scope}' in s3 storage '{name}': scope must start with 's3://' or 's3a://'"
-                            )));
-                        }
-                    }
-                    StorageConfig::Oss(_) => {
-                        if !scope.starts_with("oss://") {
-                            return Err(DataFusionError::Configuration(format!(
-                                "invalid scope '{scope}' in oss storage '{name}': scope must start with 'oss://'"
-                            )));
-                        }
-                    }
+                let canonical_scope = parse_canonical_scope(name, backend, scope)?;
+                if let Some((prev_name, prev_scope)) =
+                    seen_scopes.insert(canonical_scope.clone(), (name.as_str(), scope.as_str()))
+                {
+                    let msg = if prev_name == name {
+                        format!(
+                            "duplicate storage scope '{scope}' (conflicts with '{prev_scope}') in storage '{name}'"
+                        )
+                    } else {
+                        format!(
+                            "duplicate storage scope '{scope}' in storage '{name}' conflicts with '{prev_scope}' in storage '{prev_name}'"
+                        )
+                    };
+                    return Err(DataFusionError::Configuration(msg));
                 }
 
-                if let Some(prev_name) = seen_scopes.insert(scope.as_str(), name.as_str()) {
-                    return Err(DataFusionError::Configuration(format!(
-                        "duplicate storage scope '{scope}' in storage '{prev_name}' and '{name}'"
-                    )));
-                }
-
-                scope_entries.push(ScopeEntry {
-                    storage_idx,
-                    prefix_path: scope.clone(),
-                });
+                scope_indices.insert(canonical_scope, storage_idx);
             }
 
             storage_configs.push(config.clone());
@@ -115,17 +113,20 @@ impl StorageManager {
 
         Ok(Self {
             storage_configs,
-            scope_entries,
+            scope_indices,
             cached_operators: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
-    fn resolve_storage(&self, location: &str) -> Option<(usize, &StorageConfig)> {
-        self.scope_entries
-            .iter()
-            .filter(|entry| location.starts_with(&entry.prefix_path))
-            .max_by_key(|entry| entry.prefix_path.len())
-            .map(|entry| (entry.storage_idx, &self.storage_configs[entry.storage_idx]))
+    fn resolve_storage(&self, backend: StorageSchema, bucket: &str) -> Option<&StorageConfig> {
+        let bucket_key = format!("{}://{bucket}", backend.as_str());
+        let scheme_key = format!("{}://", backend.as_str());
+        let idx = self
+            .scope_indices
+            .get(&bucket_key)
+            .or_else(|| self.scope_indices.get(&scheme_key))
+            .copied()?;
+        Some(&self.storage_configs[idx])
     }
 
     /// Get (or build and cache) an OpenDAL operator rooted at the storage's top
@@ -136,10 +137,10 @@ impl StorageManager {
     /// variables, shared profile, instance metadata).
     pub fn get_operator_for_location(&self, location: &str) -> Result<Arc<Operator>> {
         let (scheme, authority) = parse_location_schema_authority(location)?;
-        let backend_scheme = match scheme.as_str() {
-            S3_SCHEMA | S3A_SCHEMA => S3_SCHEMA,
-            OSS_SCHEMA => OSS_SCHEMA,
-            HDFS_SCHEMA => HDFS_SCHEMA,
+        let (backend_scheme, backend) = match scheme.as_str() {
+            S3_SCHEMA | S3A_SCHEMA => (S3_SCHEMA, Some(StorageSchema::S3)),
+            OSS_SCHEMA => (OSS_SCHEMA, Some(StorageSchema::Oss)),
+            HDFS_SCHEMA => (HDFS_SCHEMA, None),
             _ => {
                 return Err(DataFusionError::NotImplemented(format!(
                     "unsupported storage scheme: {scheme}"
@@ -147,11 +148,7 @@ impl StorageManager {
             }
         };
 
-        let matched_storage_config = self.resolve_storage(location);
-        let cache_key = OperatorCacheKey {
-            storage_idx: matched_storage_config.map(|(idx, _)| idx),
-            prefix_path: format!("{backend_scheme}://{authority}"),
-        };
+        let cache_key = format!("{backend_scheme}://{authority}");
         if let Some(op) = self
             .cached_operators
             .lock()
@@ -162,7 +159,8 @@ impl StorageManager {
             return Ok(op);
         }
 
-        let operator = match matched_storage_config.map(|(_, cfg)| cfg) {
+        let matched = backend.and_then(|b| self.resolve_storage(b, &authority));
+        let operator = match matched {
             Some(StorageConfig::S3(s3_storage)) => s3_storage.build_operator(&authority),
             Some(StorageConfig::Oss(oss_storage)) => oss_storage.build_operator(&authority),
             None => match backend_scheme {
@@ -197,25 +195,15 @@ impl StorageManager {
         Ok(Arc::new(OpendalStore::new((*operator).clone())))
     }
 
-    /// Register (or reuse) an `ObjectStore` in `session`'s `RuntimeEnv` for
-    /// `location`.
-    ///
-    /// Locations matching a configured storage entry get an isolated
-    /// `lakelet-storage-{idx}-{scheme}://{authority}` registry URL so distinct
-    /// prefix-scoped credentials on the same bucket never collide. Locations
-    /// with no matched entry (HDFS, default credential chain, or in-memory
-    /// test fixtures) use `{scheme}://{authority}` directly.
+    /// Register (or reuse) an `ObjectStore` in `session`'s `RuntimeEnv` under
+    /// the location's native `{scheme}://{authority}` URL.
     pub fn register_object_store_for_location(
         &self,
         location: &str,
         session: &dyn Session,
     ) -> Result<(ObjectStoreUrl, Arc<dyn ObjectStore>)> {
         let (scheme, authority) = parse_location_schema_authority(location)?;
-        let store_url_str = match self.resolve_storage(location) {
-            Some((idx, _)) => format!("lakelet-storage-{idx}-{scheme}://{authority}"),
-            None => format!("{scheme}://{authority}"),
-        };
-        let store_url = ObjectStoreUrl::parse(&store_url_str)?;
+        let store_url = ObjectStoreUrl::parse(format!("{scheme}://{authority}"))?;
 
         if let Ok(existing) = session.runtime_env().object_store(&store_url) {
             return Ok((store_url, existing));
@@ -233,8 +221,21 @@ impl StorageManager {
         location: &str,
     ) -> HashMap<String, String> {
         let mut map = HashMap::new();
-        match self.resolve_storage(location) {
-            Some((_, StorageConfig::S3(s3_storage))) => {
+        let Ok(parsed_url) = Url::parse(location) else {
+            return map;
+        };
+        let backend = match parsed_url.scheme() {
+            S3_SCHEMA | S3A_SCHEMA => StorageSchema::S3,
+            OSS_SCHEMA => StorageSchema::Oss,
+            _ => return map,
+        };
+        let authority = parsed_url.authority();
+        if authority.is_empty() {
+            return map;
+        }
+
+        match self.resolve_storage(backend, authority) {
+            Some(StorageConfig::S3(s3_storage)) => {
                 if let Some(region) = &s3_storage.region {
                     map.insert("s3.region".to_string(), region.clone());
                 } else {
@@ -249,12 +250,15 @@ impl StorageManager {
                 if let Some(secret_key) = &s3_storage.secret_key {
                     map.insert("s3.secret-key".to_string(), secret_key.clone());
                 }
+                if let Some(session_token) = &s3_storage.session_token {
+                    map.insert("s3.session-token".to_string(), session_token.clone());
+                }
                 map.insert(
                     "s3.path-style-access".to_string(),
                     s3_storage.path_style_access.to_string(),
                 );
             }
-            Some((_, StorageConfig::Oss(oss_storage))) => {
+            Some(StorageConfig::Oss(oss_storage)) => {
                 if let Some(endpoint) = &oss_storage.endpoint {
                     map.insert("fs.oss.endpoint".to_string(), endpoint.clone());
                 }
@@ -269,6 +273,63 @@ impl StorageManager {
         }
         map
     }
+}
+
+fn parse_canonical_scope(name: &str, backend: StorageSchema, scope: &str) -> Result<String> {
+    let rest = match backend {
+        StorageSchema::S3 => scope
+            .strip_prefix("s3://")
+            .or_else(|| scope.strip_prefix("s3a://"))
+            .ok_or_else(|| {
+                DataFusionError::Configuration(format!(
+                    "invalid scope '{scope}' in s3 storage '{name}': scope must start with 's3://' or 's3a://'"
+                ))
+            })?,
+        StorageSchema::Oss => scope.strip_prefix("oss://").ok_or_else(|| {
+            DataFusionError::Configuration(format!(
+                "invalid scope '{scope}' in oss storage '{name}': scope must start with 'oss://'"
+            ))
+        })?,
+    };
+
+    if rest.contains('?') || rest.contains('#') {
+        return Err(DataFusionError::Configuration(format!(
+            "invalid scope '{scope}' in storage '{name}': query and fragment are not allowed"
+        )));
+    }
+
+    if rest.is_empty() {
+        return Ok(format!("{}://", backend.as_str()));
+    }
+
+    let bucket = rest.strip_suffix('/').unwrap_or(rest);
+    if bucket.is_empty() {
+        return Err(DataFusionError::Configuration(format!(
+            "invalid scope '{scope}' in storage '{name}': bucket name must not be empty"
+        )));
+    }
+
+    if bucket.contains('/') {
+        return Err(DataFusionError::Configuration(format!(
+            "invalid scope '{scope}' in storage '{name}': sub-bucket path prefixes are not supported; specify a scheme or bucket root"
+        )));
+    }
+
+    let parsed = Url::parse(&format!("s3://{bucket}")).map_err(|e| {
+        DataFusionError::Configuration(format!("invalid scope '{scope}' in storage '{name}': {e}"))
+    })?;
+    if parsed.host_str() != Some(bucket)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || !(parsed.path().is_empty() || parsed.path() == "/")
+    {
+        return Err(DataFusionError::Configuration(format!(
+            "invalid scope '{scope}' in storage '{name}': expected a plain bucket name without credentials, port, or path"
+        )));
+    }
+
+    Ok(format!("{}://{bucket}", backend.as_str()))
 }
 
 pub(crate) fn build_layered_operator<C: opendal::Configurator>(cfg: C) -> Result<Operator> {
@@ -308,7 +369,6 @@ local_s3:
   type: s3
   scopes:
     - "s3://bucket/"
-    - "s3a://bucket/"
   endpoint: "http://127.0.0.1:9000"
   region: "cn-north-1"
   access-key: "ak"
@@ -335,11 +395,16 @@ hangzhou_oss:
     #[test]
     fn test_get_operator_s3() {
         let manager = parse_manager(S3_YAML);
-        for location in ["s3://bucket/table", "s3a://bucket/table"] {
-            let op = manager.get_operator_for_location(location).unwrap();
-            assert_eq!(op.info().name(), "bucket");
-            assert_eq!(op.info().scheme(), "s3");
-        }
+        // Both s3:// and s3a:// locations match an S3 bucket scope and share one operator.
+        let s3_op = manager
+            .get_operator_for_location("s3://bucket/table")
+            .unwrap();
+        let s3a_op = manager
+            .get_operator_for_location("s3a://bucket/table")
+            .unwrap();
+        assert_eq!(s3_op.info().name(), "bucket");
+        assert_eq!(s3_op.info().scheme(), "s3");
+        assert!(Arc::ptr_eq(&s3_op, &s3a_op));
     }
 
     #[test]
@@ -401,7 +466,7 @@ full_s3:
 minimal_s3:
   type: s3
   scopes:
-    - "s3://bucket-b/"
+    - "s3://bucket-b"
 full_oss:
   type: oss
   scopes:
@@ -413,13 +478,14 @@ full_oss:
 minimal_oss:
   type: oss
   scopes:
-    - "oss://oss-b/"
+    - "oss://oss-b"
 "#,
         )
         .unwrap();
 
         let manager = StorageManager::from_configs(&configs).unwrap();
-        let Some((_, StorageConfig::S3(full_s3))) = manager.resolve_storage("s3://bucket-a/file")
+        let Some(StorageConfig::S3(full_s3)) =
+            manager.resolve_storage(StorageSchema::S3, "bucket-a")
         else {
             panic!("expected S3 storage for bucket-a");
         };
@@ -430,8 +496,8 @@ minimal_oss:
         assert_eq!(full_s3.session_token.as_deref(), Some("s3-token"));
         assert!(full_s3.path_style_access);
 
-        let Some((_, StorageConfig::S3(minimal_s3))) =
-            manager.resolve_storage("s3://bucket-b/file")
+        let Some(StorageConfig::S3(minimal_s3)) =
+            manager.resolve_storage(StorageSchema::S3, "bucket-b")
         else {
             panic!("expected S3 storage for bucket-b");
         };
@@ -442,7 +508,8 @@ minimal_oss:
         assert!(minimal_s3.session_token.is_none());
         assert!(!minimal_s3.path_style_access);
 
-        let Some((_, StorageConfig::Oss(full_oss))) = manager.resolve_storage("oss://oss-a/file")
+        let Some(StorageConfig::Oss(full_oss)) =
+            manager.resolve_storage(StorageSchema::Oss, "oss-a")
         else {
             panic!("expected OSS storage for oss-a");
         };
@@ -454,8 +521,8 @@ minimal_oss:
         assert_eq!(full_oss.secret_key.as_deref(), Some("oss-sk"));
         assert!(full_oss.path_style_access);
 
-        let Some((_, StorageConfig::Oss(minimal_oss))) =
-            manager.resolve_storage("oss://oss-b/file")
+        let Some(StorageConfig::Oss(minimal_oss)) =
+            manager.resolve_storage(StorageSchema::Oss, "oss-b")
         else {
             panic!("expected OSS storage for oss-b");
         };
@@ -467,7 +534,7 @@ minimal_oss:
 
     #[test]
     fn test_storage_config_validation_errors() {
-        // Missing scope, scalar scope, and unknown fields fail deserialization.
+        // Missing scopes, scalar scopes, and unknown fields fail deserialization.
         for bad_yaml in [
             "s3_no_scope:\n  type: s3\n  region: us-east-1\n",
             "s3_scalar_scope:\n  type: s3\n  scopes: s3://bucket/\n",
@@ -481,7 +548,8 @@ minimal_oss:
             );
         }
 
-        // Empty name, empty scope list, scheme mismatch, and duplicate scopes fail validation.
+        // Empty name, empty scopes, scheme mismatch, sub-bucket paths, invalid
+        // authorities, and duplicate canonical scopes fail validation.
         for (yaml, expected) in [
             (
                 "\"   \":\n  type: s3\n  scopes: [\"s3://bucket/\"]\n",
@@ -504,12 +572,56 @@ minimal_oss:
                 "scope must start with 'oss://'",
             ),
             (
-                "dup_within:\n  type: s3\n  scopes: [\"s3://bucket/\", \"s3://bucket/\"]\n",
+                "empty_bucket:\n  type: s3\n  scopes: [\"s3:///\"]\n",
+                "bucket name must not be empty",
+            ),
+            (
+                "sub_bucket_s3:\n  type: s3\n  scopes: [\"s3://bucket/dir/\"]\n",
+                "sub-bucket path prefixes are not supported",
+            ),
+            (
+                "sub_bucket_no_slash:\n  type: s3\n  scopes: [\"s3://bucket/dir\"]\n",
+                "sub-bucket path prefixes are not supported",
+            ),
+            (
+                "sub_bucket_oss:\n  type: oss\n  scopes: [\"oss://bucket/dir/\"]\n",
+                "sub-bucket path prefixes are not supported",
+            ),
+            (
+                "with_query:\n  type: s3\n  scopes: [\"s3://bucket?x=1\"]\n",
+                "query and fragment are not allowed",
+            ),
+            (
+                "with_fragment:\n  type: s3\n  scopes: [\"s3://bucket#frag\"]\n",
+                "query and fragment are not allowed",
+            ),
+            (
+                "with_port:\n  type: s3\n  scopes: [\"s3://bucket:9000\"]\n",
+                "expected a plain bucket name",
+            ),
+            (
+                "with_userinfo:\n  type: s3\n  scopes: [\"s3://user@bucket\"]\n",
+                "expected a plain bucket name",
+            ),
+            (
+                "dup_slash:\n  type: s3\n  scopes: [\"s3://bucket\", \"s3://bucket/\"]\n",
                 "duplicate storage scope",
             ),
             (
-                "a:\n  type: s3\n  scopes: [\"s3://bucket/\"]\nb:\n  type: s3\n  scopes: [\"s3://bucket/\"]\n",
+                "dup_alias:\n  type: s3\n  scopes: [\"s3://bucket/\", \"s3a://bucket\"]\n",
                 "duplicate storage scope",
+            ),
+            (
+                "a:\n  type: s3\n  scopes: [\"s3://\"]\nb:\n  type: s3\n  scopes: [\"s3a://\"]\n",
+                "duplicate storage scope",
+            ),
+            (
+                "a:\n  type: s3\n  scopes: [\"s3://bucket/\"]\nb:\n  type: s3\n  scopes: [\"s3://bucket\"]\n",
+                "duplicate storage scope",
+            ),
+            (
+                "a:\n  type: s3\n  scopes: [\"s3://bucket\"]\nb:\n  type: s3\n  scopes: [\"s3a://bucket\"]\n",
+                "duplicate storage scope 's3a://bucket' in storage 'b' conflicts with 's3://bucket' in storage 'a'",
             ),
         ] {
             let configs: StorageConfigs = serde_saphyr::from_str(yaml).unwrap();
@@ -524,7 +636,7 @@ minimal_oss:
     }
 
     #[test]
-    fn test_case_sensitive_longest_prefix_matching() {
+    fn test_bucket_and_scheme_scope_matching() {
         let manager = parse_manager(
             r#"
 fallback:
@@ -532,45 +644,40 @@ fallback:
   scopes:
     - "s3://"
   access-key: "fallback-ak"
-bucket_root:
+lake_bucket:
   type: s3
   scopes:
     - "s3://lake/"
-  access-key: "bucket-ak"
-team_a:
+  access-key: "lake-ak"
+upper_bucket:
   type: s3
   scopes:
-    - "s3://lake/TeamA/"
-  access-key: "team-a-ak"
-team_a_lower:
-  type: s3
-  scopes:
-    - "s3://lake/teama/"
-  access-key: "team-a-lower-ak"
-glob_literal:
-  type: s3
-  scopes:
-    - "s3://lake/glob/*"
-  access-key: "glob-ak"
+    - "s3://Lake"
+  access-key: "upper-ak"
 "#,
         );
 
-        let key_for = |loc: &str| match manager.resolve_storage(loc) {
-            Some((_, StorageConfig::S3(s3))) => s3.access_key.as_deref(),
-            _ => None,
+        let key_for = |location: &str| {
+            let (scheme, authority) = parse_location_schema_authority(location).unwrap();
+            let backend = match scheme.as_str() {
+                S3_SCHEMA | S3A_SCHEMA => StorageSchema::S3,
+                OSS_SCHEMA => StorageSchema::Oss,
+                _ => return None,
+            };
+            match manager.resolve_storage(backend, &authority) {
+                Some(StorageConfig::S3(s3)) => s3.access_key.as_deref(),
+                _ => None,
+            }
         };
 
         assert_eq!(key_for("s3://other/file.parquet"), Some("fallback-ak"));
-        assert_eq!(key_for("s3://lake/file.parquet"), Some("bucket-ak"));
-        assert_eq!(key_for("s3://lake/TeamA/data.parquet"), Some("team-a-ak"));
-        assert_eq!(
-            key_for("s3://lake/teama/data.parquet"),
-            Some("team-a-lower-ak")
-        );
-        // s3a:// is not implicitly matched by an s3:// scope.
-        assert_eq!(key_for("s3a://lake/TeamA/data.parquet"), None);
-        // Glob syntax is treated literally and falls back to the bucket prefix.
-        assert_eq!(key_for("s3://lake/glob/file.parquet"), Some("bucket-ak"));
+        assert_eq!(key_for("s3a://other/file.parquet"), Some("fallback-ak"));
+        assert_eq!(key_for("s3://lake/file.parquet"), Some("lake-ak"));
+        assert_eq!(key_for("s3://lake"), Some("lake-ak"));
+        assert_eq!(key_for("s3a://lake/dir/file.parquet"), Some("lake-ak"));
+        // Bucket matching is case-sensitive and respects bucket boundaries.
+        assert_eq!(key_for("s3://Lake/file.parquet"), Some("upper-ak"));
+        assert_eq!(key_for("s3://lake-2/file.parquet"), Some("fallback-ak"));
     }
 
     #[test]
@@ -578,8 +685,9 @@ glob_literal:
         let manager = parse_manager(S3_YAML);
         let serialized = serde_saphyr::to_string(&manager).unwrap();
         let restored: StorageManager = serde_saphyr::from_str(&serialized).unwrap();
-        let Some((_, StorageConfig::S3(s3))) = restored.resolve_storage("s3://bucket/a") else {
-            panic!("expected S3 storage after round trip");
+        let Some(StorageConfig::S3(s3)) = restored.resolve_storage(StorageSchema::S3, "bucket")
+        else {
+            panic!("expected S3 storage");
         };
         assert_eq!(s3.access_key.as_deref(), Some("ak"));
     }
@@ -596,6 +704,7 @@ local_s3:
   region: "us-east-1"
   access-key: "admin"
   secret-key: "password"
+  session-token: "s3-session-token"
   path-style-access: true
 hangzhou_oss:
   type: oss
@@ -612,8 +721,12 @@ hangzhou_oss:
         assert_eq!(s3_props["s3.region"], "us-east-1");
         assert_eq!(s3_props["s3.access-key"], "admin");
         assert_eq!(s3_props["s3.secret-key"], "password");
+        assert_eq!(s3_props["s3.session-token"], "s3-session-token");
         assert_eq!(s3_props["s3.path-style-access"], "true");
         assert!(!s3_props.contains_key("fs.oss.endpoint"));
+
+        let s3a_props = manager.build_paimon_file_io_properties_for_location("s3a://bucket/wh");
+        assert_eq!(s3a_props, s3_props);
 
         let oss_props = manager.build_paimon_file_io_properties_for_location("oss://oss-bucket/wh");
         assert_eq!(oss_props["fs.oss.endpoint"], "https://oss.example.com");
@@ -624,6 +737,11 @@ hangzhou_oss:
         assert!(
             manager
                 .build_paimon_file_io_properties_for_location("/tmp/local-warehouse")
+                .is_empty()
+        );
+        assert!(
+            manager
+                .build_paimon_file_io_properties_for_location("file:///tmp/local-warehouse")
                 .is_empty()
         );
     }
@@ -643,21 +761,21 @@ hangzhou_oss:
     }
 
     #[test]
-    fn test_register_object_store_isolation_and_fallback() {
+    fn test_register_object_store_per_bucket_and_fallback() {
         let manager = parse_manager(
             r#"
-team_a:
+bucket_a:
   type: s3
   scopes:
-    - "s3://shared/team-a/"
+    - "s3://bucket-a/"
   region: "us-east-1"
   endpoint: "http://127.0.0.1:9000"
   access-key: "ak-a"
   secret-key: "sk-a"
-team_b:
+bucket_b:
   type: s3
   scopes:
-    - "s3://shared/team-b/"
+    - "s3://bucket-b"
   region: "us-west-2"
   endpoint: "http://127.0.0.1:9001"
   access-key: "ak-b"
@@ -666,24 +784,25 @@ team_b:
         );
         let ctx = SessionContext::new();
 
-        // Distinct prefix-scoped credentials on the same bucket get distinct registry URLs.
+        // Native scheme://bucket URLs are registered directly in RuntimeEnv.
         let (url_a, store_a) = manager
-            .register_object_store_for_location("s3://shared/team-a/t1", &ctx.state())
+            .register_object_store_for_location("s3://bucket-a/t1", &ctx.state())
             .unwrap();
         let (url_b, store_b) = manager
-            .register_object_store_for_location("s3://shared/team-b/t2", &ctx.state())
+            .register_object_store_for_location("s3://bucket-b/t2", &ctx.state())
             .unwrap();
-        assert_ne!(url_a.as_str(), url_b.as_str());
+        assert_eq!(url_a.as_str(), "s3://bucket-a/");
+        assert_eq!(url_b.as_str(), "s3://bucket-b/");
         assert!(!Arc::ptr_eq(&store_a, &store_b));
 
         // Repeated calls reuse the already registered store.
         let (url_a_again, store_a_again) = manager
-            .register_object_store_for_location("s3://shared/team-a/t3", &ctx.state())
+            .register_object_store_for_location("s3://bucket-a/t3", &ctx.state())
             .unwrap();
         assert_eq!(url_a.as_str(), url_a_again.as_str());
         assert!(Arc::ptr_eq(&store_a, &store_a_again));
 
-        // Unmatched locations reuse any pre-registered store (e.g. InMemory test mocks).
+        // Pre-registered stores (e.g. InMemory test mocks) are reused directly.
         let mem: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
         ctx.runtime_env()
             .register_object_store(&Url::parse("s3://warehouse").unwrap(), Arc::clone(&mem));
@@ -704,22 +823,21 @@ team_b:
     }
 
     #[test]
-    fn test_get_operator_caches_per_scope_and_authority() {
+    fn test_get_operator_caches_per_bucket_and_authority() {
         let manager = parse_manager(
             r#"
-team_a:
+bucket_a:
   type: s3
   scopes:
-    - "s3://shared/team-a/"
-    - "s3a://shared/team-a/"
+    - "s3://bucket-a/"
   region: "us-east-1"
   endpoint: "http://127.0.0.1:9000"
   access-key: "ak-a"
   secret-key: "sk-a"
-team_b:
+bucket_b:
   type: s3
   scopes:
-    - "s3://shared/team-b/"
+    - "s3://bucket-b/"
   region: "us-west-2"
   endpoint: "http://127.0.0.1:9001"
   access-key: "ak-b"
@@ -728,17 +846,32 @@ team_b:
         );
 
         let op_a1 = manager
-            .get_operator_for_location("s3://shared/team-a/t1")
+            .get_operator_for_location("s3://bucket-a/t1")
             .unwrap();
         let op_a2 = manager
-            .get_operator_for_location("s3a://shared/team-a/t2")
+            .get_operator_for_location("s3://bucket-a/t2")
+            .unwrap();
+        let op_a_s3a = manager
+            .get_operator_for_location("s3a://bucket-a/t1")
             .unwrap();
         let op_b = manager
-            .get_operator_for_location("s3://shared/team-b/t1")
+            .get_operator_for_location("s3://bucket-b/t1")
             .unwrap();
 
         assert!(Arc::ptr_eq(&op_a1, &op_a2));
+        assert!(Arc::ptr_eq(&op_a1, &op_a_s3a));
         assert!(!Arc::ptr_eq(&op_a1, &op_b));
-        assert_eq!(manager.cached_operators.lock().unwrap().len(), 2);
+
+        let hdfs1 = manager
+            .get_operator_for_location("hdfs://nn1:8020/a")
+            .unwrap();
+        let hdfs2 = manager
+            .get_operator_for_location("hdfs://nn1:8020/b")
+            .unwrap();
+        let hdfs3 = manager
+            .get_operator_for_location("hdfs://nn2:8020/a")
+            .unwrap();
+        assert!(Arc::ptr_eq(&hdfs1, &hdfs2));
+        assert!(!Arc::ptr_eq(&hdfs1, &hdfs3));
     }
 }

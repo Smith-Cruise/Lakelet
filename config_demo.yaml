@@ -18,7 +18,8 @@ server:
 # ---------------------------------------------------------------------------
 # Object-store credentials and endpoints.
 # Each key is a unique storage name. Locations are matched against `scopes`
-# using case-sensitive literal longest-prefix matching.
+# at the bucket level (e.g. "s3://my-bucket") or scheme level (e.g. "s3://").
+# Bucket scopes take precedence over scheme scopes.
 # HDFS requires no storage configuration.
 # ---------------------------------------------------------------------------
 storage:
@@ -30,11 +31,10 @@ storage:
     # Optional. If omitted, the default AWS credential chain is used.
     access-key: "ak"
     secret-key: "sk"
-    # Required non-empty array of URI prefixes. Add both "s3://..." and
-    # "s3a://..." entries if your tables use both schemes.
+    # Required non-empty array of scheme or bucket scopes (no sub-bucket paths).
+    # An `s3://` scope matches both `s3://` and `s3a://` locations.
     scopes:
       - "s3://prod-warehouse/"
-      - "s3a://prod-warehouse/"
 
   local_minio:
     type: s3

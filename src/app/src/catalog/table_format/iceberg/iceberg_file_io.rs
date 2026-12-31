@@ -132,7 +132,7 @@ impl LakeletIcebergStorage {
     ///
     /// Credential priority per location:
     /// 1. Vended credentials from the REST catalog (when enabled and complete).
-    /// 2. Global `StorageManager` longest-prefix scope match.
+    /// 2. Global `StorageManager` bucket or scheme scope match.
     /// 3. OpenDAL's default credential chain.
     fn resolve(&self, location: &str) -> Result<(Arc<Operator>, String)> {
         let (scheme, authority) =
@@ -478,7 +478,7 @@ mod tests {
                 "s3_cfg".to_string(),
                 LakeletStorageConfig::S3(S3Storage {
                     region: Some("us-east-1".to_string()),
-                    scopes: vec!["s3://bucket/".to_string(), "s3a://bucket/".to_string()],
+                    scopes: vec!["s3://bucket/".to_string()],
                     ..Default::default()
                 }),
             )]))
@@ -627,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_caches_operators_per_prefix_scope_and_authority() {
+    fn test_resolve_caches_operators_per_bucket_and_authority() {
         let storage_manager = Arc::new(
             StorageManager::from_configs(&StorageConfigs::from([
                 (
@@ -636,7 +636,7 @@ mod tests {
                         region: Some("us-east-1".to_string()),
                         access_key: Some("ak-a".to_string()),
                         secret_key: Some("sk-a".to_string()),
-                        scopes: vec!["s3://shared/team-a/".to_string()],
+                        scopes: vec!["s3://bucket-a/".to_string()],
                         ..Default::default()
                     }),
                 ),
@@ -646,7 +646,7 @@ mod tests {
                         region: Some("us-west-2".to_string()),
                         access_key: Some("ak-b".to_string()),
                         secret_key: Some("sk-b".to_string()),
-                        scopes: vec!["s3://shared/team-b/".to_string()],
+                        scopes: vec!["s3://bucket-b/".to_string()],
                         ..Default::default()
                     }),
                 ),
@@ -656,13 +656,13 @@ mod tests {
 
         let storage = LakeletIcebergStorage::new(storage_manager, None, None);
         let (op_a1, _) = storage
-            .resolve("s3://shared/team-a/warehouse/metadata.json")
+            .resolve("s3://bucket-a/warehouse/metadata.json")
             .unwrap();
         let (op_a2, _) = storage
-            .resolve("s3://shared/team-a/warehouse/other.json")
+            .resolve("s3a://bucket-a/warehouse/other.json")
             .unwrap();
         let (op_b, _) = storage
-            .resolve("s3://shared/team-b/warehouse/metadata.json")
+            .resolve("s3://bucket-b/warehouse/metadata.json")
             .unwrap();
         assert!(Arc::ptr_eq(&op_a1, &op_a2));
         assert!(!Arc::ptr_eq(&op_a2, &op_b));

@@ -6,7 +6,7 @@ icon: lucide/hard-drive
 
 Configure object-store credentials and endpoints under the top-level `storage`
 mapping. Each key is a unique storage name, and each entry specifies a `type`
-and a non-empty `scopes` list of URI prefixes.
+and a non-empty `scopes` list of scheme or bucket scopes.
 
 | Location scheme | Storage `type` |
 | --- | --- |
@@ -16,22 +16,26 @@ and a non-empty `scopes` list of URI prefixes.
 
 ## Scope Matching
 
-When Lakelet accesses an object-store path, it matches the path against every
-configured prefix in `scopes` using **case-sensitive literal prefix matching**
-and selects the storage entry with the **longest matching prefix**:
+When Lakelet accesses an object-store location, it matches the location's
+scheme and bucket against configured `scopes`, preferring a **bucket-level**
+match over a **scheme-level** fallback:
 
 - `scopes` is required, must be a list, and must contain at least one entry.
-- Duplicate scope values across storage entries are rejected at startup.
-- For `type: s3`, every entry in `scopes` must start with `s3://` or `s3a://`.
-  If your tables use both schemes, list both prefixes (for example
-  `s3://bucket/` and `s3a://bucket/`).
-- For `type: oss`, every entry in `scopes` must start with `oss://`.
-- Matching is purely literal: include a trailing `/` (such as
-  `s3://my-bucket/warehouse/`) when you want to restrict a scope to a
-  directory boundary.
-- When no configured prefix in `scopes` matches a location, Lakelet falls back
-  to the cloud provider's default credential chain (environment variables,
-  shared profile, or instance metadata).
+- Each scope must be either a **scheme root** (for example `s3://`, `s3a://`,
+  or `oss://`) or a **bucket root** (for example `s3://my-bucket` or
+  `s3://my-bucket/`). Sub-bucket path prefixes (such as
+  `s3://my-bucket/warehouse/`) are rejected at startup.
+- For `type: s3`, every entry in `scopes` must use the `s3://` or `s3a://`
+  scheme. `s3://` and `s3a://` are treated equivalently, so `s3://my-bucket/`
+  matches both `s3://my-bucket/...` and `s3a://my-bucket/...`.
+- For `type: oss`, every entry in `scopes` must use the `oss://` scheme.
+- Duplicate or equivalent scopes within or across storage entries (for example
+  configuring both `s3://my-bucket` and `s3a://my-bucket`) are rejected at
+  startup.
+- Bucket matching is case-sensitive.
+- When no configured scope matches a location, Lakelet falls back to the cloud
+  provider's default credential chain (environment variables, shared profile,
+  or instance metadata).
 
 ```yaml
 storage:
@@ -41,13 +45,13 @@ storage:
     scopes:
       - "s3://"
 
-  team_a_s3:
+  analytics_s3:
     type: s3
     region: "us-west-2"
-    access-key: "team-a-ak"
-    secret-key: "team-a-sk"
+    access-key: "analytics-ak"
+    secret-key: "analytics-sk"
     scopes:
-      - "s3://lake/team-a/"
+      - "s3://analytics-lake/"
 ```
 
 ## AWS S3 / S3-Compatible Storage <span id="aws-s3-s3-compatible-storge"></span>
@@ -63,7 +67,7 @@ Configure S3-compatible storage with `type: s3`.
 | `secret-key` | String | No | Credential chain | Secret key. |
 | `session-token` | String | No | None | Session token for temporary (STS) credentials. |
 | `path-style-access` | Boolean | No | `false` | Uses path-style requests when `true`; otherwise uses virtual-hosted-style requests. |
-| `scopes` | Array of Strings | Yes | None | Non-empty list of URI prefixes starting with `s3://` or `s3a://`. |
+| `scopes` | Array of Strings | Yes | None | Non-empty list of `s3://` or `s3a://` scheme or bucket scopes (no sub-bucket paths). |
 
 ```yaml
 # MinIO / RustFS example
@@ -77,7 +81,6 @@ storage:
     path-style-access: true
     scopes:
       - "s3://bucket/"
-      - "s3a://bucket/"
 ```
 
 Self-hosted S3-compatible services (like MinIO or RustFS) usually set
@@ -98,7 +101,7 @@ role.
 | `access-key` | String | No | None | Static access key ID. |
 | `secret-key` | String | No | None | Static access key secret. |
 | `path-style-access` | Boolean | No | `false` | Uses path-style requests when `true`; otherwise uses virtual-hosted-style requests. |
-| `scopes` | Array of Strings | Yes | None | Non-empty list of URI prefixes starting with `oss://`. |
+| `scopes` | Array of Strings | Yes | None | Non-empty list of `oss://` scheme or bucket scopes (no sub-bucket paths). |
 
 ```yaml
 storage:

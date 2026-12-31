@@ -57,7 +57,7 @@ A configuration file can contain the following top-level sections:
 | Section | Required | Description |
 | --- | --- | --- |
 | `server` | No | Server-wide settings. |
-| `storage` | No | Object-store credentials and endpoints matched by URI prefix (`scopes`). |
+| `storage` | No | Object-store credentials and endpoints matched by bucket or scheme (`scopes`). |
 | `catalog` | No | Catalog definitions keyed by catalog name (`hms`, `glue`, `paimon-fs`, `iceberg-hadoop`, `iceberg-rest`, `tpch`, `tpcds`). |
 
 The built-in `internal` catalog is always available,

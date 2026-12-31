@@ -18,7 +18,7 @@ implementation:
 
 Configure object-store credentials separately under the top-level
 [storage](../storage.md) section; Lakelet automatically matches table locations
-against configured `scopes` prefixes.
+against configured `scopes`.
 
 TPC-H and TPC-DS provide generated, read-only data and require no external storage.
 
