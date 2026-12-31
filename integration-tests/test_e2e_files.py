@@ -15,10 +15,10 @@ from adbc_driver_flightsql import DatabaseOptions
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CASES_DIR = REPO_ROOT / "integration-tests" / "cases"
-CONFIG_PATH = REPO_ROOT / "integration-tests" / "lakelet-integration.toml"
+CONFIG_PATH = REPO_ROOT / "integration-tests" / "lakelet-integration.yaml"
 LAKELET_BIN = Path(os.environ.get("LAKELET_BIN", REPO_ROOT / "target" / "debug" / "lakelet"))
 
-# lakelet-integration.toml has no [server] table, so the server listens on the
+# lakelet-integration.yaml has no `server` section, so the server listens on the
 # default server-port.
 FLIGHT_PORT = 32010
 SERVER_READY_TIMEOUT_SECONDS = 30

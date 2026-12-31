@@ -39,9 +39,7 @@ use datafusion::physical_plan::ExecutionPlan;
 use datafusion::physical_plan::projection::ProjectionExec;
 use datafusion::scalar::ScalarValue;
 use futures::StreamExt;
-use lakelet_storage::storage::{
-    Storage, parse_location_schema_authority, try_register_storage_info_session,
-};
+use lakelet_storage::storage::StorageManager;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -51,7 +49,7 @@ pub struct HiveTableProvider {
     table_location: String,
     hive_storage_info: HiveStorageInfo,
     partitions: Vec<HivePartition>,
-    storage: Storage,
+    storage_manager: Arc<StorageManager>,
     io_handle: Handle,
     table_definition: String,
 }
@@ -61,7 +59,7 @@ impl HiveTableProvider {
         table_location: String,
         hive_storage_info: HiveStorageInfo,
         partitions: Vec<HivePartition>,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
         io_handle: Handle,
         table_definition: String,
     ) -> Self {
@@ -69,7 +67,7 @@ impl HiveTableProvider {
             table_location,
             hive_storage_info,
             partitions,
-            storage,
+            storage_manager,
             io_handle,
             table_definition,
         }
@@ -97,12 +95,9 @@ impl TableProvider for HiveTableProvider {
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        try_register_storage_info_session(&self.storage, &self.table_location, state)?;
-
-        let (path_schema, path_bucket) = parse_location_schema_authority(&self.table_location)?;
-        let store_url = ObjectStoreUrl::parse(format!("{}://{}", path_schema, path_bucket))?;
-
-        let object_store = state.runtime_env().object_store(&store_url)?;
+        let (store_url, object_store) = self
+            .storage_manager
+            .register_object_store_for_location(&self.table_location, state)?;
         let meta_fetch_concurrency = state
             .config_options()
             .execution
@@ -2414,7 +2409,7 @@ mod tests {
                 table_statistics,
             },
             partitions,
-            Storage::default(),
+            Arc::new(StorageManager::default()),
             Handle::current(),
             String::new(),
         );

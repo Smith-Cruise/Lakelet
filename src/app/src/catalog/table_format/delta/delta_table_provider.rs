@@ -16,7 +16,7 @@ use deltalake::logstore::{
     logstore_factories,
 };
 use deltalake::{DeltaResult, DeltaTableBuilder};
-use lakelet_storage::storage::{Storage, parse_location_schema_authority};
+use lakelet_storage::storage::StorageManager;
 use std::sync::{Arc, OnceLock};
 use url::Url;
 
@@ -66,11 +66,10 @@ impl DeltaTableProvider {
     pub async fn try_new(
         table_reference: ResolvedTableReference,
         table_location: String,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
     ) -> Result<Self> {
         register_delta_logstore_factories();
-        let (scheme, authority) = parse_location_schema_authority(&table_location)?;
-        let store = storage.build_root_object_store(&scheme, &authority)?;
+        let store = storage_manager.build_root_object_store_for_location(&table_location)?;
         let table_url =
             Url::parse(&table_location).map_err(|e| DataFusionError::External(Box::new(e)))?;
         let builder = DeltaTableBuilder::from_url(table_url.clone())

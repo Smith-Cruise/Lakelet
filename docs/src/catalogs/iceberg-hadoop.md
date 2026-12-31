@@ -4,25 +4,34 @@ icon: lucide/database
 
 # Iceberg Hadoop
 
-Use a warehouse directory to create, drop, query and append to Iceberg tables.
+Use `type: iceberg-hadoop` under `catalog` to create, drop, query, and append
+to Iceberg tables stored directly in a warehouse directory.
 Each table has one writer at a time, including writes from other applications.
 
-```toml
-[[catalog.iceberg-hadoop]]
-name = "lake"
-warehouse = "file:///tmp/lakelet-warehouse"
+```yaml
+catalog:
+  lake:
+    type: iceberg-hadoop
+    warehouse: "file:///tmp/lakelet-warehouse"
 ```
 
-Both `name` and `warehouse` are required. Use an absolute local path or a
-`file:///`, `s3://`, `s3a://`, `oss://` or `hdfs://` URI. For an object store,
-configure credentials and endpoints using the usual
-[storage options](../storage.md).
+`warehouse` is required. Use an absolute local path or a
+`file:///`, `s3://`, `s3a://`, `oss://`, or `hdfs://` URI. For an object store,
+configure credentials and endpoints under top-level
+[storage](../storage.md).
 
-```toml
-[[catalog.iceberg-hadoop]]
-name = "s3_lake"
-warehouse = "s3://my-bucket/warehouse"
-s3-storage = { region = "us-east-1" }
+```yaml
+storage:
+  lake_s3:
+    type: s3
+    region: "us-east-1"
+    scopes:
+      - "s3://my-bucket/"
+
+catalog:
+  s3_lake:
+    type: iceberg-hadoop
+    warehouse: "s3://my-bucket/warehouse"
 ```
 
 ```sql

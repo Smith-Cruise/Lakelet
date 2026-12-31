@@ -4,13 +4,14 @@ use crate::s3_storage::S3Storage;
 use datafusion::catalog::Session;
 use datafusion::common::DataFusionError;
 use datafusion::common::Result;
+use datafusion::execution::object_store::ObjectStoreUrl;
 use datafusion::object_store::ObjectStore;
 use object_store_opendal::OpendalStore;
 use opendal::Operator;
 use opendal::layers::{RetryLayer, TimeoutLayer};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use url::Url;
 
 pub const S3_SCHEMA: &str = "s3";
@@ -18,114 +19,253 @@ pub const S3A_SCHEMA: &str = "s3a";
 pub const OSS_SCHEMA: &str = "oss";
 pub const HDFS_SCHEMA: &str = "hdfs";
 
-/// Per-catalog storage configuration. A catalog without any storage block
-/// deserializes to the default value (all backends unset); each backend then
-/// falls back to OpenDAL's own credential chain, and HDFS needs no
-/// configuration at all.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Storage {
-    #[serde(rename = "s3-storage")]
-    pub s3_storage: Option<S3Storage>,
-    #[serde(rename = "oss-storage")]
-    pub oss_storage: Option<OSSStorage>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum StorageConfig {
+    #[serde(rename = "s3")]
+    S3(S3Storage),
+    #[serde(rename = "oss")]
+    Oss(OSSStorage),
 }
 
-impl Storage {
-    /// Deserialize the remaining catalog fields as a strict storage table.
-    /// Buffer them first because Serde's flattened struct deserializer filters
-    /// out unknown keys before `deny_unknown_fields` can reject them.
-    pub fn deserialize_flattened<'de, D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let fields = toml::Table::deserialize(deserializer)?;
-        toml::Value::Table(fields)
-            .try_into()
-            .map_err(serde::de::Error::custom)
+pub type StorageConfigs = HashMap<String, StorageConfig>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ScopeEntry {
+    storage_idx: usize,
+    prefix_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct OperatorCacheKey {
+    // maybe no StorageConfig, like hdfs://
+    storage_idx: Option<usize>,
+    prefix_path: String,
+}
+
+/// Manages top-level object-store credentials and resolves them for locations
+/// via case-sensitive literal longest-prefix matching on configured `scopes`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StorageManager {
+    storage_configs: Vec<StorageConfig>,
+    scope_entries: Vec<ScopeEntry>,
+    #[serde(skip)]
+    cached_operators: Arc<Mutex<HashMap<OperatorCacheKey, Arc<Operator>>>>,
+}
+
+impl StorageManager {
+    pub fn from_configs(configs: &StorageConfigs) -> Result<Self> {
+        let mut sorted: Vec<(&String, &StorageConfig)> = configs.iter().collect();
+        sorted.sort_by_key(|(left, _)| *left);
+
+        let mut seen_scopes: HashMap<&str, &str> = HashMap::new();
+        let mut storage_configs = Vec::with_capacity(sorted.len());
+        let mut scope_entries = Vec::new();
+
+        for (storage_idx, (name, config)) in sorted.into_iter().enumerate() {
+            if name.trim().is_empty() {
+                return Err(DataFusionError::Configuration(
+                    "storage name must not be empty".to_string(),
+                ));
+            }
+
+            let scopes = match config {
+                StorageConfig::S3(s3) => &s3.scopes,
+                StorageConfig::Oss(oss) => &oss.scopes,
+            };
+
+            if scopes.is_empty() {
+                return Err(DataFusionError::Configuration(format!(
+                    "storage '{name}' must specify at least one scope"
+                )));
+            }
+
+            for scope in scopes {
+                match config {
+                    StorageConfig::S3(_) => {
+                        if !scope.starts_with("s3://") && !scope.starts_with("s3a://") {
+                            return Err(DataFusionError::Configuration(format!(
+                                "invalid scope '{scope}' in s3 storage '{name}': scope must start with 's3://' or 's3a://'"
+                            )));
+                        }
+                    }
+                    StorageConfig::Oss(_) => {
+                        if !scope.starts_with("oss://") {
+                            return Err(DataFusionError::Configuration(format!(
+                                "invalid scope '{scope}' in oss storage '{name}': scope must start with 'oss://'"
+                            )));
+                        }
+                    }
+                }
+
+                if let Some(prev_name) = seen_scopes.insert(scope.as_str(), name.as_str()) {
+                    return Err(DataFusionError::Configuration(format!(
+                        "duplicate storage scope '{scope}' in storage '{prev_name}' and '{name}'"
+                    )));
+                }
+
+                scope_entries.push(ScopeEntry {
+                    storage_idx,
+                    prefix_path: scope.clone(),
+                });
+            }
+
+            storage_configs.push(config.clone());
+        }
+
+        Ok(Self {
+            storage_configs,
+            scope_entries,
+            cached_operators: Arc::new(Mutex::new(HashMap::new())),
+        })
     }
 
-    /// Build an OpenDAL operator rooted at the storage's top level (bucket
-    /// root for s3/oss, `/` for hdfs). This is the single place where a
-    /// location scheme + authority is mapped onto a storage backend and
-    /// credentials.
+    fn resolve_storage(&self, location: &str) -> Option<(usize, &StorageConfig)> {
+        self.scope_entries
+            .iter()
+            .filter(|entry| location.starts_with(&entry.prefix_path))
+            .max_by_key(|entry| entry.prefix_path.len())
+            .map(|entry| (entry.storage_idx, &self.storage_configs[entry.storage_idx]))
+    }
+
+    /// Get (or build and cache) an OpenDAL operator rooted at the storage's top
+    /// level (bucket root for s3/oss, `/` for hdfs) for `location`.
     ///
-    /// A missing configuration block is not an error: an all-default backend
+    /// When no configured scope matches `location`, an all-default backend
     /// config leaves credentials to OpenDAL's own chain (environment
-    /// variables, shared profile, instance metadata). Only an unsupported
-    /// scheme fails here; what the backend itself still requires — an s3
-    /// region, an oss endpoint — surfaces as OpenDAL's own config error.
-    pub fn build_operator(&self, scheme: &str, authority: &str) -> Result<Operator> {
-        let operator = match scheme {
-            S3_SCHEMA | S3A_SCHEMA => match self.s3_storage.as_ref() {
-                Some(s3_storage) => s3_storage.build_operator(authority),
-                None => S3Storage::default().build_operator(authority),
-            },
-            OSS_SCHEMA => match self.oss_storage.as_ref() {
-                Some(oss_storage) => oss_storage.build_operator(authority),
-                None => OSSStorage::default().build_operator(authority),
-            },
-            HDFS_SCHEMA => hdfs_storage::build_operator(authority),
+    /// variables, shared profile, instance metadata).
+    pub fn get_operator_for_location(&self, location: &str) -> Result<Arc<Operator>> {
+        let (scheme, authority) = parse_location_schema_authority(location)?;
+        let backend_scheme = match scheme.as_str() {
+            S3_SCHEMA | S3A_SCHEMA => S3_SCHEMA,
+            OSS_SCHEMA => OSS_SCHEMA,
+            HDFS_SCHEMA => HDFS_SCHEMA,
             _ => {
                 return Err(DataFusionError::NotImplemented(format!(
                     "unsupported storage scheme: {scheme}"
                 )));
             }
         };
+
+        let matched_storage_config = self.resolve_storage(location);
+        let cache_key = OperatorCacheKey {
+            storage_idx: matched_storage_config.map(|(idx, _)| idx),
+            prefix_path: format!("{backend_scheme}://{authority}"),
+        };
+        if let Some(op) = self
+            .cached_operators
+            .lock()
+            .unwrap()
+            .get(&cache_key)
+            .cloned()
+        {
+            return Ok(op);
+        }
+
+        let operator = match matched_storage_config.map(|(_, cfg)| cfg) {
+            Some(StorageConfig::S3(s3_storage)) => s3_storage.build_operator(&authority),
+            Some(StorageConfig::Oss(oss_storage)) => oss_storage.build_operator(&authority),
+            None => match backend_scheme {
+                S3_SCHEMA => S3Storage::default().build_operator(&authority),
+                OSS_SCHEMA => OSSStorage::default().build_operator(&authority),
+                HDFS_SCHEMA => hdfs_storage::build_operator(&authority),
+                _ => unreachable!(),
+            },
+        };
         // Callers only know the table location, so name the storage this
         // operator was meant to serve; OpenDAL's own message (a missing
         // region, an empty endpoint) is kept as the cause.
-        operator.map_err(|error| {
+        let operator = Arc::new(operator.map_err(|error| {
             error.context(format!(
                 "failed to build storage for {scheme}://{authority}"
             ))
-        })
+        })?);
+
+        let mut cached_operators = self.cached_operators.lock().unwrap();
+        Ok(Arc::clone(
+            cached_operators.entry(cache_key).or_insert(operator),
+        ))
     }
 
     /// Build a root-level `ObjectStore` for DataFusion's registry (and
     /// Delta's storage backend) on top of the unified OpenDAL operator.
-    pub fn build_root_object_store(
+    pub fn build_root_object_store_for_location(
         &self,
-        scheme: &str,
-        authority: &str,
+        location: &str,
     ) -> Result<Arc<dyn ObjectStore>> {
-        let operator = self.build_operator(scheme, authority)?;
-        Ok(Arc::new(OpendalStore::new(operator)))
+        let operator = self.get_operator_for_location(location)?;
+        Ok(Arc::new(OpendalStore::new((*operator).clone())))
     }
 
-    pub fn build_paimon_file_io_properties(&self) -> HashMap<String, String> {
-        let mut map = HashMap::new();
-        if let Some(s3_storage) = &self.s3_storage {
-            if let Some(region) = &s3_storage.region {
-                map.insert("s3.region".to_string(), region.clone());
-            } else {
-                map.insert("s3.region".to_string(), "us-east-1".to_string());
-            }
-            if let Some(endpoint) = &s3_storage.endpoint {
-                map.insert("s3.endpoint".to_string(), endpoint.clone());
-            }
-            if let Some(access_key) = &s3_storage.access_key {
-                map.insert("s3.access-key".to_string(), access_key.clone());
-            }
-            if let Some(secret_key) = &s3_storage.secret_key {
-                map.insert("s3.secret-key".to_string(), secret_key.clone());
-            }
-            map.insert(
-                "s3.path-style-access".to_string(),
-                s3_storage.path_style_access.to_string(),
-            );
+    /// Register (or reuse) an `ObjectStore` in `session`'s `RuntimeEnv` for
+    /// `location`.
+    ///
+    /// Locations matching a configured storage entry get an isolated
+    /// `lakelet-storage-{idx}-{scheme}://{authority}` registry URL so distinct
+    /// prefix-scoped credentials on the same bucket never collide. Locations
+    /// with no matched entry (HDFS, default credential chain, or in-memory
+    /// test fixtures) use `{scheme}://{authority}` directly.
+    pub fn register_object_store_for_location(
+        &self,
+        location: &str,
+        session: &dyn Session,
+    ) -> Result<(ObjectStoreUrl, Arc<dyn ObjectStore>)> {
+        let (scheme, authority) = parse_location_schema_authority(location)?;
+        let store_url_str = match self.resolve_storage(location) {
+            Some((idx, _)) => format!("lakelet-storage-{idx}-{scheme}://{authority}"),
+            None => format!("{scheme}://{authority}"),
+        };
+        let store_url = ObjectStoreUrl::parse(&store_url_str)?;
+
+        if let Ok(existing) = session.runtime_env().object_store(&store_url) {
+            return Ok((store_url, existing));
         }
 
-        if let Some(oss_storage) = &self.oss_storage {
-            if let Some(endpoint) = &oss_storage.endpoint {
-                map.insert("fs.oss.endpoint".to_string(), endpoint.clone());
+        let store = self.build_root_object_store_for_location(location)?;
+        session
+            .runtime_env()
+            .register_object_store(store_url.as_ref(), Arc::clone(&store));
+        Ok((store_url, store))
+    }
+
+    pub fn build_paimon_file_io_properties_for_location(
+        &self,
+        location: &str,
+    ) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        match self.resolve_storage(location) {
+            Some((_, StorageConfig::S3(s3_storage))) => {
+                if let Some(region) = &s3_storage.region {
+                    map.insert("s3.region".to_string(), region.clone());
+                } else {
+                    map.insert("s3.region".to_string(), "us-east-1".to_string());
+                }
+                if let Some(endpoint) = &s3_storage.endpoint {
+                    map.insert("s3.endpoint".to_string(), endpoint.clone());
+                }
+                if let Some(access_key) = &s3_storage.access_key {
+                    map.insert("s3.access-key".to_string(), access_key.clone());
+                }
+                if let Some(secret_key) = &s3_storage.secret_key {
+                    map.insert("s3.secret-key".to_string(), secret_key.clone());
+                }
+                map.insert(
+                    "s3.path-style-access".to_string(),
+                    s3_storage.path_style_access.to_string(),
+                );
             }
-            if let Some(access_key) = &oss_storage.access_key {
-                map.insert("fs.oss.accessKeyId".to_string(), access_key.clone());
+            Some((_, StorageConfig::Oss(oss_storage))) => {
+                if let Some(endpoint) = &oss_storage.endpoint {
+                    map.insert("fs.oss.endpoint".to_string(), endpoint.clone());
+                }
+                if let Some(access_key) = &oss_storage.access_key {
+                    map.insert("fs.oss.accessKeyId".to_string(), access_key.clone());
+                }
+                if let Some(secret_key) = &oss_storage.secret_key {
+                    map.insert("fs.oss.accessKeySecret".to_string(), secret_key.clone());
+                }
             }
-            if let Some(secret_key) = &oss_storage.secret_key {
-                map.insert("fs.oss.accessKeySecret".to_string(), secret_key.clone());
-            }
+            None => {}
         }
         map
     }
@@ -141,27 +281,6 @@ pub(crate) fn build_layered_operator<C: opendal::Configurator>(cfg: C) -> Result
         .map_err(|err| DataFusionError::External(Box::new(err)))?
         .layer(TimeoutLayer::new())
         .layer(RetryLayer::new()))
-}
-
-pub fn try_register_storage_info_session(
-    storage: &Storage,
-    table_location: impl Into<String>,
-    session: &dyn Session,
-) -> Result<()> {
-    let table_location = table_location.into();
-    let (path_schema, path_bucket) = parse_location_schema_authority(&table_location)?;
-
-    let object_store_path = Url::parse(&format!("{}://{}", path_schema, path_bucket))
-        .map_err(|e| DataFusionError::External(e.into()))?;
-
-    let registry = &session.runtime_env().object_store_registry;
-    if registry.get_store(&object_store_path).is_ok() {
-        return Ok(());
-    }
-
-    let store = storage.build_root_object_store(&path_schema, &path_bucket)?;
-    registry.register_store(&object_store_path, store);
-    Ok(())
 }
 
 pub fn parse_location_schema_authority(path: &str) -> Result<(String, String)> {
@@ -181,125 +300,332 @@ pub fn parse_location_schema_authority(path: &str) -> Result<(String, String)> {
 #[cfg(test)]
 mod tests {
     use crate::storage::*;
-    use datafusion::execution::object_store::ObjectStoreUrl;
+    use datafusion::object_store::memory::InMemory;
     use datafusion::prelude::SessionContext;
 
-    const S3_TOML: &str = r#"
-        s3-storage = { endpoint = "http://127.0.0.1:9000", region = "cn-north-1", access-key = "ak", secret-key = "sk", session-token = "token", path-style-access = true }
-    "#;
+    const S3_YAML: &str = r#"
+local_s3:
+  type: s3
+  scopes:
+    - "s3://bucket/"
+    - "s3a://bucket/"
+  endpoint: "http://127.0.0.1:9000"
+  region: "cn-north-1"
+  access-key: "ak"
+  secret-key: "sk"
+  session-token: "token"
+  path-style-access: true
+"#;
 
-    const OSS_TOML: &str = r#"
-        oss-storage = { endpoint = "https://oss-cn-hangzhou.aliyuncs.com", access-key = "ak", secret-key = "sk" }
-    "#;
+    const OSS_YAML: &str = r#"
+hangzhou_oss:
+  type: oss
+  scopes:
+    - "oss://bucket/"
+  endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+  access-key: "ak"
+  secret-key: "sk"
+"#;
 
-    fn parse_toml(text: &str) -> Storage {
-        toml::from_str(text).unwrap()
+    fn parse_manager(yaml: &str) -> StorageManager {
+        let configs: StorageConfigs = serde_saphyr::from_str(yaml).unwrap();
+        StorageManager::from_configs(&configs).unwrap()
     }
 
     #[test]
-    fn test_build_operator_s3() {
-        let storage = parse_toml(S3_TOML);
-        for scheme in [S3_SCHEMA, S3A_SCHEMA] {
-            let op = storage.build_operator(scheme, "bucket").unwrap();
+    fn test_get_operator_s3() {
+        let manager = parse_manager(S3_YAML);
+        for location in ["s3://bucket/table", "s3a://bucket/table"] {
+            let op = manager.get_operator_for_location(location).unwrap();
             assert_eq!(op.info().name(), "bucket");
             assert_eq!(op.info().scheme(), "s3");
         }
     }
 
     #[test]
-    fn test_build_operator_oss() {
-        let storage = parse_toml(OSS_TOML);
-        let op = storage.build_operator(OSS_SCHEMA, "bucket").unwrap();
+    fn test_get_operator_oss() {
+        let manager = parse_manager(OSS_YAML);
+        let op = manager
+            .get_operator_for_location("oss://bucket/table")
+            .unwrap();
         assert_eq!(op.info().name(), "bucket");
         assert_eq!(op.info().scheme(), "oss");
     }
 
     #[test]
-    fn test_build_operator_hdfs_needs_no_config() {
-        let op = Storage::default()
-            .build_operator(HDFS_SCHEMA, "namenode:8020")
+    fn test_get_operator_hdfs_needs_no_config() {
+        let op = StorageManager::default()
+            .get_operator_for_location("hdfs://namenode:8020/user/hive/warehouse")
             .unwrap();
         assert_eq!(op.info().scheme(), "hdfs-native");
     }
 
     #[test]
-    fn test_build_operator_unsupported_scheme_errors() {
-        let storage = parse_toml(S3_TOML);
-        let err = storage.build_operator("gcs", "bucket").unwrap_err();
+    fn test_get_operator_unsupported_scheme_errors() {
+        let manager = parse_manager(S3_YAML);
+        let err = manager
+            .get_operator_for_location("gcs://bucket/table")
+            .unwrap_err();
         assert!(err.to_string().contains("unsupported storage scheme: gcs"));
     }
 
     #[test]
     fn test_build_root_object_store() {
-        let storage = parse_toml(S3_TOML);
-        assert!(storage.build_root_object_store(S3_SCHEMA, "bucket").is_ok());
-        assert!(storage.build_root_object_store("gcs", "bucket").is_err());
+        let manager = parse_manager(S3_YAML);
+        assert!(
+            manager
+                .build_root_object_store_for_location("s3://bucket/table")
+                .is_ok()
+        );
+        assert!(
+            manager
+                .build_root_object_store_for_location("gcs://bucket/table")
+                .is_err()
+        );
     }
 
     #[test]
-    fn test_parse_storage() {
-        // Every field of both backends.
-        let storage = parse_toml(
+    fn test_parse_storage_configs_and_defaults() {
+        let configs: StorageConfigs = serde_saphyr::from_str(
             r#"
-            s3-storage = { region = "us-east-1", endpoint = "http://127.0.0.1:9000", access-key = "s3-ak", secret-key = "s3-sk", session-token = "s3-token", path-style-access = true }
-            oss-storage = { endpoint = "https://oss-cn-hangzhou.aliyuncs.com", access-key = "oss-ak", secret-key = "oss-sk", path-style-access = true }
-        "#,
-        );
-        let s3_storage = storage.s3_storage.unwrap();
-        assert_eq!("us-east-1", &s3_storage.region.unwrap());
-        assert_eq!("http://127.0.0.1:9000", &s3_storage.endpoint.unwrap());
-        assert_eq!("s3-ak", &s3_storage.access_key.unwrap());
-        assert_eq!("s3-sk", &s3_storage.secret_key.unwrap());
-        assert_eq!("s3-token", &s3_storage.session_token.unwrap());
-        assert!(s3_storage.path_style_access);
-        let oss_storage = storage.oss_storage.unwrap();
+full_s3:
+  type: s3
+  scopes:
+    - "s3://bucket-a/"
+  region: "us-east-1"
+  endpoint: "http://127.0.0.1:9000"
+  access-key: "s3-ak"
+  secret-key: "s3-sk"
+  session-token: "s3-token"
+  path-style-access: true
+minimal_s3:
+  type: s3
+  scopes:
+    - "s3://bucket-b/"
+full_oss:
+  type: oss
+  scopes:
+    - "oss://oss-a/"
+  endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+  access-key: "oss-ak"
+  secret-key: "oss-sk"
+  path-style-access: true
+minimal_oss:
+  type: oss
+  scopes:
+    - "oss://oss-b/"
+"#,
+        )
+        .unwrap();
+
+        let manager = StorageManager::from_configs(&configs).unwrap();
+        let Some((_, StorageConfig::S3(full_s3))) = manager.resolve_storage("s3://bucket-a/file")
+        else {
+            panic!("expected S3 storage for bucket-a");
+        };
+        assert_eq!(full_s3.region.as_deref(), Some("us-east-1"));
+        assert_eq!(full_s3.endpoint.as_deref(), Some("http://127.0.0.1:9000"));
+        assert_eq!(full_s3.access_key.as_deref(), Some("s3-ak"));
+        assert_eq!(full_s3.secret_key.as_deref(), Some("s3-sk"));
+        assert_eq!(full_s3.session_token.as_deref(), Some("s3-token"));
+        assert!(full_s3.path_style_access);
+
+        let Some((_, StorageConfig::S3(minimal_s3))) =
+            manager.resolve_storage("s3://bucket-b/file")
+        else {
+            panic!("expected S3 storage for bucket-b");
+        };
+        assert!(minimal_s3.region.is_none());
+        assert!(minimal_s3.endpoint.is_none());
+        assert!(minimal_s3.access_key.is_none());
+        assert!(minimal_s3.secret_key.is_none());
+        assert!(minimal_s3.session_token.is_none());
+        assert!(!minimal_s3.path_style_access);
+
+        let Some((_, StorageConfig::Oss(full_oss))) = manager.resolve_storage("oss://oss-a/file")
+        else {
+            panic!("expected OSS storage for oss-a");
+        };
         assert_eq!(
-            "https://oss-cn-hangzhou.aliyuncs.com",
-            &oss_storage.endpoint.unwrap()
+            full_oss.endpoint.as_deref(),
+            Some("https://oss-cn-hangzhou.aliyuncs.com")
         );
-        assert_eq!("oss-ak", &oss_storage.access_key.unwrap());
-        assert_eq!("oss-sk", &oss_storage.secret_key.unwrap());
-        assert!(oss_storage.path_style_access);
+        assert_eq!(full_oss.access_key.as_deref(), Some("oss-ak"));
+        assert_eq!(full_oss.secret_key.as_deref(), Some("oss-sk"));
+        assert!(full_oss.path_style_access);
 
-        // Every field is optional, and path-style-access defaults to false.
-        let storage = parse_toml("s3-storage = {}\noss-storage = {}\n");
-        let s3_storage = storage.s3_storage.unwrap();
-        assert!(s3_storage.region.is_none());
-        assert!(s3_storage.endpoint.is_none());
-        assert!(s3_storage.access_key.is_none());
-        assert!(s3_storage.secret_key.is_none());
-        assert!(s3_storage.session_token.is_none());
-        assert!(!s3_storage.path_style_access);
-        let oss_storage = storage.oss_storage.unwrap();
-        assert!(oss_storage.endpoint.is_none());
-        assert!(oss_storage.access_key.is_none());
-        assert!(oss_storage.secret_key.is_none());
-        assert!(!oss_storage.path_style_access);
-
-        // A catalog carrying no storage block at all.
-        let storage = parse_toml("");
-        assert!(storage.s3_storage.is_none());
-        assert!(storage.oss_storage.is_none());
+        let Some((_, StorageConfig::Oss(minimal_oss))) =
+            manager.resolve_storage("oss://oss-b/file")
+        else {
+            panic!("expected OSS storage for oss-b");
+        };
+        assert!(minimal_oss.endpoint.is_none());
+        assert!(minimal_oss.access_key.is_none());
+        assert!(minimal_oss.secret_key.is_none());
+        assert!(!minimal_oss.path_style_access);
     }
 
     #[test]
-    fn test_build_paimon_file_io_properties() {
-        let text = r#"
-            s3-storage = { endpoint = "http://127.0.0.1:9000", region = "us-east-1", access-key = "admin", secret-key = "password", path-style-access = true }
-            oss-storage = { endpoint = "https://oss.example.com", access-key = "oss-ak", secret-key = "oss-sk" }
-        "#;
+    fn test_storage_config_validation_errors() {
+        // Missing scope, scalar scope, and unknown fields fail deserialization.
+        for bad_yaml in [
+            "s3_no_scope:\n  type: s3\n  region: us-east-1\n",
+            "s3_scalar_scope:\n  type: s3\n  scopes: s3://bucket/\n",
+            "s3_unknown:\n  type: s3\n  scopes: [s3://bucket/]\n  bogus: 1\n",
+            "oss_unknown:\n  type: oss\n  scopes: [oss://bucket/]\n  region: us-east-1\n",
+            "dup_key:\n  type: s3\n  scopes: [s3://a/]\ndup_key:\n  type: s3\n  scopes: [s3://b/]\n",
+        ] {
+            assert!(
+                serde_saphyr::from_str::<StorageConfigs>(bad_yaml).is_err(),
+                "{bad_yaml}"
+            );
+        }
 
-        let storage: Storage = toml::from_str(text).unwrap();
-        let properties = storage.build_paimon_file_io_properties();
+        // Empty name, empty scope list, scheme mismatch, and duplicate scopes fail validation.
+        for (yaml, expected) in [
+            (
+                "\"   \":\n  type: s3\n  scopes: [\"s3://bucket/\"]\n",
+                "must not be empty",
+            ),
+            (
+                "empty_scope:\n  type: s3\n  scopes: []\n",
+                "must specify at least one scope",
+            ),
+            (
+                "wrong_s3_scheme:\n  type: s3\n  scopes: [\"oss://bucket/\"]\n",
+                "scope must start with 's3://' or 's3a://'",
+            ),
+            (
+                "uppercase_s3_scheme:\n  type: s3\n  scopes: [\"S3://bucket/\"]\n",
+                "scope must start with 's3://' or 's3a://'",
+            ),
+            (
+                "wrong_oss_scheme:\n  type: oss\n  scopes: [\"s3://bucket/\"]\n",
+                "scope must start with 'oss://'",
+            ),
+            (
+                "dup_within:\n  type: s3\n  scopes: [\"s3://bucket/\", \"s3://bucket/\"]\n",
+                "duplicate storage scope",
+            ),
+            (
+                "a:\n  type: s3\n  scopes: [\"s3://bucket/\"]\nb:\n  type: s3\n  scopes: [\"s3://bucket/\"]\n",
+                "duplicate storage scope",
+            ),
+        ] {
+            let configs: StorageConfigs = serde_saphyr::from_str(yaml).unwrap();
+            let err = StorageManager::from_configs(&configs)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(expected),
+                "expected `{expected}` for `{yaml}`, got `{err}`"
+            );
+        }
+    }
 
-        assert_eq!(properties["s3.endpoint"], "http://127.0.0.1:9000");
-        assert_eq!(properties["s3.region"], "us-east-1");
-        assert_eq!(properties["s3.access-key"], "admin");
-        assert_eq!(properties["s3.secret-key"], "password");
-        assert_eq!(properties["s3.path-style-access"], "true");
-        assert_eq!(properties["fs.oss.endpoint"], "https://oss.example.com");
-        assert_eq!(properties["fs.oss.accessKeyId"], "oss-ak");
-        assert_eq!(properties["fs.oss.accessKeySecret"], "oss-sk");
+    #[test]
+    fn test_case_sensitive_longest_prefix_matching() {
+        let manager = parse_manager(
+            r#"
+fallback:
+  type: s3
+  scopes:
+    - "s3://"
+  access-key: "fallback-ak"
+bucket_root:
+  type: s3
+  scopes:
+    - "s3://lake/"
+  access-key: "bucket-ak"
+team_a:
+  type: s3
+  scopes:
+    - "s3://lake/TeamA/"
+  access-key: "team-a-ak"
+team_a_lower:
+  type: s3
+  scopes:
+    - "s3://lake/teama/"
+  access-key: "team-a-lower-ak"
+glob_literal:
+  type: s3
+  scopes:
+    - "s3://lake/glob/*"
+  access-key: "glob-ak"
+"#,
+        );
+
+        let key_for = |loc: &str| match manager.resolve_storage(loc) {
+            Some((_, StorageConfig::S3(s3))) => s3.access_key.as_deref(),
+            _ => None,
+        };
+
+        assert_eq!(key_for("s3://other/file.parquet"), Some("fallback-ak"));
+        assert_eq!(key_for("s3://lake/file.parquet"), Some("bucket-ak"));
+        assert_eq!(key_for("s3://lake/TeamA/data.parquet"), Some("team-a-ak"));
+        assert_eq!(
+            key_for("s3://lake/teama/data.parquet"),
+            Some("team-a-lower-ak")
+        );
+        // s3a:// is not implicitly matched by an s3:// scope.
+        assert_eq!(key_for("s3a://lake/TeamA/data.parquet"), None);
+        // Glob syntax is treated literally and falls back to the bucket prefix.
+        assert_eq!(key_for("s3://lake/glob/file.parquet"), Some("bucket-ak"));
+    }
+
+    #[test]
+    fn test_storage_manager_serde_round_trip() {
+        let manager = parse_manager(S3_YAML);
+        let serialized = serde_saphyr::to_string(&manager).unwrap();
+        let restored: StorageManager = serde_saphyr::from_str(&serialized).unwrap();
+        let Some((_, StorageConfig::S3(s3))) = restored.resolve_storage("s3://bucket/a") else {
+            panic!("expected S3 storage after round trip");
+        };
+        assert_eq!(s3.access_key.as_deref(), Some("ak"));
+    }
+
+    #[test]
+    fn test_build_paimon_file_io_properties_for_location() {
+        let manager = parse_manager(
+            r#"
+local_s3:
+  type: s3
+  scopes:
+    - "s3://bucket/"
+  endpoint: "http://127.0.0.1:9000"
+  region: "us-east-1"
+  access-key: "admin"
+  secret-key: "password"
+  path-style-access: true
+hangzhou_oss:
+  type: oss
+  scopes:
+    - "oss://oss-bucket/"
+  endpoint: "https://oss.example.com"
+  access-key: "oss-ak"
+  secret-key: "oss-sk"
+"#,
+        );
+
+        let s3_props = manager.build_paimon_file_io_properties_for_location("s3://bucket/wh");
+        assert_eq!(s3_props["s3.endpoint"], "http://127.0.0.1:9000");
+        assert_eq!(s3_props["s3.region"], "us-east-1");
+        assert_eq!(s3_props["s3.access-key"], "admin");
+        assert_eq!(s3_props["s3.secret-key"], "password");
+        assert_eq!(s3_props["s3.path-style-access"], "true");
+        assert!(!s3_props.contains_key("fs.oss.endpoint"));
+
+        let oss_props = manager.build_paimon_file_io_properties_for_location("oss://oss-bucket/wh");
+        assert_eq!(oss_props["fs.oss.endpoint"], "https://oss.example.com");
+        assert_eq!(oss_props["fs.oss.accessKeyId"], "oss-ak");
+        assert_eq!(oss_props["fs.oss.accessKeySecret"], "oss-sk");
+        assert!(!oss_props.contains_key("s3.endpoint"));
+
+        assert!(
+            manager
+                .build_paimon_file_io_properties_for_location("/tmp/local-warehouse")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -317,20 +643,102 @@ mod tests {
     }
 
     #[test]
-    fn test_register_hdfs_without_storage_config() {
+    fn test_register_object_store_isolation_and_fallback() {
+        let manager = parse_manager(
+            r#"
+team_a:
+  type: s3
+  scopes:
+    - "s3://shared/team-a/"
+  region: "us-east-1"
+  endpoint: "http://127.0.0.1:9000"
+  access-key: "ak-a"
+  secret-key: "sk-a"
+team_b:
+  type: s3
+  scopes:
+    - "s3://shared/team-b/"
+  region: "us-west-2"
+  endpoint: "http://127.0.0.1:9001"
+  access-key: "ak-b"
+  secret-key: "sk-b"
+"#,
+        );
         let ctx = SessionContext::new();
 
-        try_register_storage_info_session(
-            &Storage::default(),
-            "hdfs://namenode:8020/user/hive/warehouse/db/t",
-            &ctx.state(),
-        )
-        .unwrap();
+        // Distinct prefix-scoped credentials on the same bucket get distinct registry URLs.
+        let (url_a, store_a) = manager
+            .register_object_store_for_location("s3://shared/team-a/t1", &ctx.state())
+            .unwrap();
+        let (url_b, store_b) = manager
+            .register_object_store_for_location("s3://shared/team-b/t2", &ctx.state())
+            .unwrap();
+        assert_ne!(url_a.as_str(), url_b.as_str());
+        assert!(!Arc::ptr_eq(&store_a, &store_b));
 
-        assert!(
-            ctx.runtime_env()
-                .object_store(ObjectStoreUrl::parse("hdfs://namenode:8020").unwrap())
-                .is_ok()
+        // Repeated calls reuse the already registered store.
+        let (url_a_again, store_a_again) = manager
+            .register_object_store_for_location("s3://shared/team-a/t3", &ctx.state())
+            .unwrap();
+        assert_eq!(url_a.as_str(), url_a_again.as_str());
+        assert!(Arc::ptr_eq(&store_a, &store_a_again));
+
+        // Unmatched locations reuse any pre-registered store (e.g. InMemory test mocks).
+        let mem: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        ctx.runtime_env()
+            .register_object_store(&Url::parse("s3://warehouse").unwrap(), Arc::clone(&mem));
+        let (mem_url, resolved_mem) = manager
+            .register_object_store_for_location("s3://warehouse/db/t", &ctx.state())
+            .unwrap();
+        assert_eq!(mem_url.as_str(), "s3://warehouse/");
+        assert!(Arc::ptr_eq(&mem, &resolved_mem));
+
+        // HDFS needs no storage config.
+        let (hdfs_url, _) = StorageManager::default()
+            .register_object_store_for_location(
+                "hdfs://namenode:8020/user/hive/warehouse/db/t",
+                &ctx.state(),
+            )
+            .unwrap();
+        assert_eq!(hdfs_url.as_str(), "hdfs://namenode:8020/");
+    }
+
+    #[test]
+    fn test_get_operator_caches_per_scope_and_authority() {
+        let manager = parse_manager(
+            r#"
+team_a:
+  type: s3
+  scopes:
+    - "s3://shared/team-a/"
+    - "s3a://shared/team-a/"
+  region: "us-east-1"
+  endpoint: "http://127.0.0.1:9000"
+  access-key: "ak-a"
+  secret-key: "sk-a"
+team_b:
+  type: s3
+  scopes:
+    - "s3://shared/team-b/"
+  region: "us-west-2"
+  endpoint: "http://127.0.0.1:9001"
+  access-key: "ak-b"
+  secret-key: "sk-b"
+"#,
         );
+
+        let op_a1 = manager
+            .get_operator_for_location("s3://shared/team-a/t1")
+            .unwrap();
+        let op_a2 = manager
+            .get_operator_for_location("s3a://shared/team-a/t2")
+            .unwrap();
+        let op_b = manager
+            .get_operator_for_location("s3://shared/team-b/t1")
+            .unwrap();
+
+        assert!(Arc::ptr_eq(&op_a1, &op_a2));
+        assert!(!Arc::ptr_eq(&op_a1, &op_b));
+        assert_eq!(manager.cached_operators.lock().unwrap().len(), 2);
     }
 }

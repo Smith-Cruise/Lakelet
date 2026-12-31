@@ -1,0 +1,33 @@
+storage:
+  local_moto:
+    type: s3
+    region: "us-east-1"
+    endpoint: "http://127.0.0.1:5050"
+    access-key: "test"
+    secret-key: "test"
+    path-style-access: true
+    scopes:
+      - "s3://lakelet-e2e/"
+
+catalog:
+  tpch:
+    type: tpch
+
+  tpcds:
+    type: tpcds
+
+  moto_glue:
+    type: glue
+    region: "us-east-1"
+    access-key: "test"
+    secret-key: "test"
+    endpoint: "http://127.0.0.1:5050"
+
+  paimon_fs:
+    type: paimon-fs
+    warehouse: "s3://lakelet-e2e/warehouse"
+
+  iceberg_rest:
+    type: iceberg-rest
+    uri: "http://127.0.0.1:8181"
+    vended-credentials: false

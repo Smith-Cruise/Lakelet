@@ -10,31 +10,27 @@ use datafusion::error::DataFusionError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogConfigs {
-    pub tpch: Option<Vec<BenchmarkCatalogConfig>>,
-    pub tpcds: Option<Vec<BenchmarkCatalogConfig>>,
-    #[serde(rename = "iceberg-hadoop")]
-    pub iceberg_hadoop: Option<Vec<IcebergHadoopCatalogConfig>>,
-    #[serde(rename = "iceberg-rest")]
-    pub iceberg_rest: Option<Vec<IcebergRestCatalogConfig>>,
-    pub hms: Option<Vec<HMSCatalogConfig>>,
-    pub glue: Option<Vec<GlueCatalogConfig>>,
-    #[serde(rename = "paimon-fs")]
-    pub paimon_fs: Option<Vec<PaimonFSCatalogConfig>>,
-}
+pub type CatalogConfigs = HashMap<String, CatalogConfig>;
 
 #[allow(clippy::upper_case_acronyms)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
 pub enum CatalogConfig {
+    #[serde(skip)]
     Internal,
+    #[serde(rename = "tpch")]
     Tpch(BenchmarkCatalogConfig),
+    #[serde(rename = "tpcds")]
     Tpcds(BenchmarkCatalogConfig),
+    #[serde(rename = "iceberg-hadoop")]
     IcebergHadoop(IcebergHadoopCatalogConfig),
+    #[serde(rename = "iceberg-rest")]
     IcebergRest(IcebergRestCatalogConfig),
+    #[serde(rename = "hms")]
     HMS(HMSCatalogConfig),
+    #[serde(rename = "glue")]
     GLUE(GlueCatalogConfig),
+    #[serde(rename = "paimon-fs")]
     PaimonFS(PaimonFSCatalogConfig),
 }
 
@@ -55,7 +51,13 @@ impl CatalogManager {
         catalogs.insert(INTERNAL_CATALOG.to_string(), CatalogConfig::Internal);
         Self { catalogs }
     }
+
     fn add_catalog(&mut self, catalog_name: &str, catalog_config: CatalogConfig) -> Result<()> {
+        if catalog_name.trim().is_empty() {
+            return Err(DataFusionError::Configuration(
+                "Catalog name must not be empty".to_string(),
+            ));
+        }
         if self.catalogs.contains_key(catalog_name) {
             Err(DataFusionError::Configuration(format!(
                 "Catalog {} already exists",
@@ -69,50 +71,8 @@ impl CatalogManager {
     }
 
     pub fn load_catalogs(&mut self, catalogs: &CatalogConfigs) -> Result<()> {
-        if let Some(configs) = &catalogs.tpch {
-            for config in configs {
-                self.add_catalog(&config.name, CatalogConfig::Tpch(config.clone()))?;
-            }
-        }
-        if let Some(configs) = &catalogs.tpcds {
-            for config in configs {
-                self.add_catalog(&config.name, CatalogConfig::Tpcds(config.clone()))?;
-            }
-        }
-        if let Some(hms_catalogs) = &catalogs.hms {
-            for hms_catalog in hms_catalogs {
-                self.add_catalog(&hms_catalog.name, CatalogConfig::HMS(hms_catalog.clone()))?;
-            }
-        }
-
-        if let Some(glue_catalogs) = &catalogs.glue {
-            for glue_catalog in glue_catalogs {
-                self.add_catalog(
-                    &glue_catalog.name,
-                    CatalogConfig::GLUE(glue_catalog.clone()),
-                )?;
-            }
-        }
-
-        if let Some(paimon_fs_catalogs) = &catalogs.paimon_fs {
-            for paimon_fs_catalog in paimon_fs_catalogs {
-                self.add_catalog(
-                    &paimon_fs_catalog.name,
-                    CatalogConfig::PaimonFS(paimon_fs_catalog.clone()),
-                )?;
-            }
-        }
-
-        if let Some(hadoop_catalogs) = &catalogs.iceberg_hadoop {
-            for config in hadoop_catalogs {
-                self.add_catalog(&config.name, CatalogConfig::IcebergHadoop(config.clone()))?;
-            }
-        }
-
-        if let Some(rest_catalogs) = &catalogs.iceberg_rest {
-            for config in rest_catalogs {
-                self.add_catalog(&config.name, CatalogConfig::IcebergRest(config.clone()))?;
-            }
+        for (name, config) in catalogs {
+            self.add_catalog(name, config.clone())?;
         }
         Ok(())
     }
@@ -139,28 +99,27 @@ mod tests {
 
     #[test]
     fn test_load_format_catalogs_from_config() {
-        let configs: CatalogConfigs = toml::from_str(
+        let configs: CatalogConfigs = serde_saphyr::from_str(
             r#"
-            [[tpch]]
-            name = "tpch"
+tpch:
+  type: tpch
 
-            [[tpcds]]
-            name = "tpcds"
+tpcds:
+  type: tpcds
 
-            [[paimon-fs]]
-            name = "paimon_fs_1"
-            warehouse = "s3://bucket/warehouse"
+paimon_fs_1:
+  type: paimon-fs
+  warehouse: "s3://bucket/warehouse"
 
-            [[iceberg-hadoop]]
-            name = "iceberg_local"
-            warehouse = "s3://bucket/iceberg-warehouse"
-            s3-storage = { region = "us-east-1", access-key = "ak", secret-key = "sk" }
+iceberg_local:
+  type: iceberg-hadoop
+  warehouse: "s3://bucket/iceberg-warehouse"
 
-            [[iceberg-rest]]
-            name = "iceberg_prod"
-            uri = "http://localhost:8181"
-            s3-storage = { region = "us-east-1", access-key = "ak", secret-key = "sk" }
-        "#,
+iceberg_prod:
+  type: iceberg-rest
+  uri: "http://localhost:8181"
+  vended-credentials: false
+"#,
         )
         .unwrap();
 
@@ -185,49 +144,75 @@ mod tests {
             panic!("iceberg_local should be an Iceberg Hadoop catalog");
         };
         assert_eq!(hadoop.warehouse, "s3://bucket/iceberg-warehouse");
-        assert!(hadoop.storage.s3_storage.is_some());
         let Some(CatalogConfig::IcebergRest(rest)) = catalog_manager.get_catalog("iceberg_prod")
         else {
             panic!("iceberg_prod should be an Iceberg REST catalog");
         };
-        assert!(rest.storage.s3_storage.is_some());
+        assert!(!rest.vended_credentials);
     }
 
     #[test]
-    fn test_load_catalogs_rejects_duplicate_names() {
-        let configs: CatalogConfigs = toml::from_str(
-            r#"
-            [[hms]]
-            name = "dup"
-            metastore-uri = "127.0.0.1:9083"
+    fn test_load_catalogs_validation() {
+        // Duplicate YAML keys are rejected by the YAML parser.
+        assert!(
+            serde_saphyr::from_str::<CatalogConfigs>(
+                r#"
+dup:
+  type: hms
+  metastore-uri: "127.0.0.1:9083"
+dup:
+  type: paimon-fs
+  warehouse: "s3://bucket/warehouse"
+"#,
+            )
+            .is_err()
+        );
 
-            [[paimon-fs]]
-            name = "dup"
-            warehouse = "s3://bucket/warehouse"
-        "#,
-        )
-        .unwrap();
+        // Internal catalog type is not deserializable from config.
+        assert!(serde_saphyr::from_str::<CatalogConfigs>("c:\n  type: Internal\n").is_err());
 
-        let mut catalog_manager = CatalogManager::new();
-        let result = catalog_manager.load_catalogs(&configs);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("already exists"));
-
-        for name in ["dup", INTERNAL_CATALOG] {
-            let configs: CatalogConfigs = toml::from_str(&format!(
-                "[[tpch]]\nname = '{name}'\n[[tpcds]]\nname = '{name}'"
-            ))
-            .unwrap();
-            assert!(CatalogManager::new().load_catalogs(&configs).is_err());
+        // Reserved `internal` name and empty names are rejected.
+        for (yaml, expected) in [
+            (
+                format!("{INTERNAL_CATALOG}:\n  type: tpch\n"),
+                "already exists",
+            ),
+            ("\"  \":\n  type: tpch\n".to_string(), "must not be empty"),
+        ] {
+            let configs: CatalogConfigs = serde_saphyr::from_str(&yaml).unwrap();
+            let err = CatalogManager::new()
+                .load_catalogs(&configs)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(expected), "{yaml}: {err}");
         }
+
+        // Unknown fields (including legacy `name` or `s3-storage`) are rejected.
         for kind in ["tpch", "tpcds"] {
             assert!(
-                toml::from_str::<CatalogConfigs>(&format!(
-                    "[[{kind}]]\nname = 'test'\nwarehouse = '/tmp'"
+                serde_saphyr::from_str::<CatalogConfigs>(&format!(
+                    "test:\n  type: {kind}\n  warehouse: /tmp\n"
                 ))
                 .is_err()
             );
-            assert!(toml::from_str::<CatalogConfigs>(&format!("[[{kind}]]")).is_err());
+            assert!(
+                serde_saphyr::from_str::<CatalogConfigs>(&format!(
+                    "test:\n  type: {kind}\n  name: test\n"
+                ))
+                .is_err()
+            );
         }
+        assert!(
+            serde_saphyr::from_str::<CatalogConfigs>(
+                r#"
+hms_1:
+  type: hms
+  metastore-uri: "127.0.0.1:9083"
+  s3-storage:
+    region: "us-east-1"
+"#,
+            )
+            .is_err()
+        );
     }
 }

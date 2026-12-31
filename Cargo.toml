@@ -30,9 +30,9 @@ axum = { version = "0.8", default-features = false }
 rust-embed = { version = "8.12", features = ["mime-guess"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "tracing", "rt", "signal", "sync"] }
 console-subscriber = "0.5.0"
-serde = { version = "1.0.228", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive", "rc"] }
 typetag = "0.2"
-toml = "0.9.5"
+serde-saphyr = "3.2.0"
 futures = "0.3.31"
 async-trait = "0.1.92"
 bytes = "1"

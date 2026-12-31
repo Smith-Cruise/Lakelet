@@ -15,7 +15,6 @@ use datafusion::logical_expr::sqlparser::ast::{
     Expr, FunctionArg, FunctionArgExpr, FunctionArguments, Value,
 };
 use datafusion::prelude::{DataFrame, SessionContext};
-use lakelet_storage::storage::Storage;
 use paimon::catalog::{Catalog, Identifier};
 use paimon::{CatalogOptions, FileSystemCatalog, Options};
 use serde::{Deserialize, Serialize};
@@ -23,11 +22,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PaimonFSCatalogConfig {
-    pub name: String,
     pub warehouse: String,
-    #[serde(flatten, default, deserialize_with = "Storage::deserialize_flattened")]
-    pub storage: Storage,
 }
 
 fn to_datafusion_error(error: paimon::Error) -> DataFusionError {
@@ -35,25 +32,30 @@ fn to_datafusion_error(error: paimon::Error) -> DataFusionError {
 }
 
 pub struct PaimonFSCatalog {
+    catalog_name: String,
     lakelet_context: Arc<LakeletContext>,
-    config: Arc<PaimonFSCatalogConfig>,
     inner_catalog: Arc<FileSystemCatalog>,
 }
 
 impl PaimonFSCatalog {
     pub fn try_new(
+        catalog_name: String,
         lakelet_context: Arc<LakeletContext>,
         config: Arc<PaimonFSCatalogConfig>,
     ) -> Result<Self> {
-        let mut options = Options::from_map(config.storage.build_paimon_file_io_properties());
+        let mut options = Options::from_map(
+            lakelet_context
+                .storage_manager
+                .build_paimon_file_io_properties_for_location(&config.warehouse),
+        );
         options.set(
             CatalogOptions::WAREHOUSE,
             config.warehouse.trim_end_matches('/'),
         );
         let inner_catalog = Arc::new(FileSystemCatalog::new(options).map_err(to_datafusion_error)?);
         Ok(Self {
+            catalog_name,
             lakelet_context,
-            config,
             inner_catalog,
         })
     }
@@ -97,7 +99,7 @@ impl LakeletCatalogProvider for PaimonFSCatalog {
         paimon_datafusion::execute_procedure(
             ctx,
             &catalog,
-            &self.config.name,
+            &self.catalog_name,
             &request.procedure_name,
             &arguments,
         )
@@ -215,7 +217,7 @@ impl AsyncCatalogProvider for PaimonFSCatalog {
         Ok(Some(Arc::new(PaimonFSSchema::new(
             self.lakelet_context.clone(),
             self.inner_catalog.clone(),
-            &self.config.name,
+            &self.catalog_name,
             schema_name,
         ))))
     }
@@ -305,57 +307,44 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_paimon_fs_config_without_storage_block() {
-        let config: PaimonFSCatalogConfig = toml::from_str(
+    fn test_parse_paimon_fs_config() {
+        let config: PaimonFSCatalogConfig = serde_saphyr::from_str(
             r#"
-            name = "paimon_fs_1"
-            warehouse = "/tmp/warehouse"
-        "#,
+warehouse: "/tmp/warehouse"
+"#,
         )
         .unwrap();
-        assert_eq!(config.name, "paimon_fs_1");
         assert_eq!(config.warehouse, "/tmp/warehouse");
-        // No storage block: the object-store schemes fall back to OpenDAL's
-        // credential chain (covered in lakelet_storage::storage).
-        assert!(config.storage.s3_storage.is_none());
-    }
 
-    #[test]
-    fn test_parse_paimon_fs_config_with_storage_block() {
-        let config: PaimonFSCatalogConfig = toml::from_str(
-            r#"
-            name = "paimon_fs_1"
-            warehouse = "s3://bucket/warehouse"
-            s3-storage = { endpoint = "http://127.0.0.1:9000", region = "us-east-1", access-key = "ak", secret-key = "sk" }
-        "#,
-        )
-        .unwrap();
-        assert_eq!(config.warehouse, "s3://bucket/warehouse");
-        assert!(config.storage.build_operator("s3", "bucket").is_ok());
-    }
-
-    #[test]
-    fn test_parse_paimon_fs_config_requires_warehouse() {
-        let result = toml::from_str::<PaimonFSCatalogConfig>(
-            r#"
-            name = "paimon_fs_1"
-        "#,
+        assert!(serde_saphyr::from_str::<PaimonFSCatalogConfig>("{}").is_err());
+        assert!(
+            serde_saphyr::from_str::<PaimonFSCatalogConfig>(
+                r#"
+warehouse: "s3://bucket/warehouse"
+s3-storage:
+  region: "us-east-1"
+"#,
+            )
+            .is_err()
         );
-        assert!(result.is_err());
     }
 
     #[tokio::test]
     async fn test_paimon_fs_catalog_ddl_and_listing() {
         let temp_dir = tempfile::TempDir::new().unwrap();
         let config = PaimonFSCatalogConfig {
-            name: "paimon_fs_1".to_string(),
             warehouse: temp_dir.path().to_str().unwrap().to_string(),
-            storage: Storage::default(),
         };
 
         let lakelet_context = Arc::new(LakeletContext::default());
-        let catalog =
-            Arc::new(PaimonFSCatalog::try_new(lakelet_context.clone(), Arc::new(config)).unwrap());
+        let catalog = Arc::new(
+            PaimonFSCatalog::try_new(
+                "paimon_fs_1".to_string(),
+                lakelet_context.clone(),
+                Arc::new(config),
+            )
+            .unwrap(),
+        );
         let session = ExtendedSessionContext::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (
@@ -500,12 +489,13 @@ mod tests {
     async fn test_paimon_fs_metadata_tables() {
         let temp_dir = tempfile::TempDir::new().unwrap();
         let config = Arc::new(PaimonFSCatalogConfig {
-            name: "paimon_fs_1".to_string(),
             warehouse: temp_dir.path().to_str().unwrap().to_string(),
-            storage: Storage::default(),
         });
         let lakelet_context = Arc::new(LakeletContext::default());
-        let catalog = Arc::new(PaimonFSCatalog::try_new(lakelet_context.clone(), config).unwrap());
+        let catalog = Arc::new(
+            PaimonFSCatalog::try_new("paimon_fs_1".to_string(), lakelet_context.clone(), config)
+                .unwrap(),
+        );
         let session = ExtendedSessionContext::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (
@@ -558,12 +548,13 @@ mod tests {
 
         let temp_dir = tempfile::TempDir::new().unwrap();
         let config = Arc::new(PaimonFSCatalogConfig {
-            name: "paimon_fs_1".to_string(),
             warehouse: temp_dir.path().to_str().unwrap().to_string(),
-            storage: Storage::default(),
         });
         let lakelet_context = Arc::new(LakeletContext::default());
-        let catalog = Arc::new(PaimonFSCatalog::try_new(lakelet_context.clone(), config).unwrap());
+        let catalog = Arc::new(
+            PaimonFSCatalog::try_new("paimon_fs_1".to_string(), lakelet_context.clone(), config)
+                .unwrap(),
+        );
         let session = ExtendedSessionContext::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (

@@ -34,41 +34,52 @@ Or build from source, more details see the [docs](https://lakelet.dev/getting-st
 ```bash
 cargo build --release
 cp target/release/lakelet .
-cp config_demo.toml config.toml
+cp config_demo.yaml config.yaml
 ```
 
 Configure at least one external catalog in
-`config.toml`:
+`config.yaml`:
 
-```toml
-[[catalog.hms]]
-name = "hms"
-metastore-uri = "127.0.0.1:9083"
-s3-storage = { region = "us-east-1", endpoint = "http://127.0.0.1:9000", access-key = "admin", secret-key = "password", path-style-access = true }
+```yaml
+storage:
+  local_minio:
+    type: s3
+    region: "us-east-1"
+    endpoint: "http://127.0.0.1:9000"
+    access-key: "admin"
+    secret-key: "password"
+    path-style-access: true
+    scopes:
+      - "s3://bucket/"
+
+catalog:
+  hms:
+    type: hms
+    metastore-uri: "127.0.0.1:9083"
 ```
 
 Start the SQL shell:
 
 ```bash
-./lakelet --config config.toml
+./lakelet --config config.yaml
 ```
 
 Run one SQL command and exit:
 
 ```bash
-./lakelet --config config.toml --command "show catalogs;"
+./lakelet --config config.yaml --command "show catalogs;"
 ```
 
 Run SQL from a file:
 
 ```bash
-./lakelet --config config.toml --file query.sql
+./lakelet --config config.yaml --file query.sql
 ```
 
 Start the server:
 
 ```bash
-./lakelet --config config.toml --server
+./lakelet --config config.yaml --server
 ```
 
 ## Basic SQL

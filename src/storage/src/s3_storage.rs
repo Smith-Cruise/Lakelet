@@ -4,7 +4,7 @@ use opendal::Operator;
 use opendal::services::S3Config;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct S3Storage {
     #[serde(rename = "region")]
@@ -19,6 +19,7 @@ pub struct S3Storage {
     pub session_token: Option<String>,
     #[serde(rename = "path-style-access", default)]
     pub path_style_access: bool,
+    pub scopes: Vec<String>,
 }
 
 impl S3Storage {

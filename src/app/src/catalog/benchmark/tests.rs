@@ -350,7 +350,7 @@ async fn catalog_metadata_and_partition_policy() {
 
 fn sql_context() -> ExtendedSessionContext {
     let configs: CatalogConfigs =
-        toml::from_str("[[tpch]]\nname = 'tpch'\n[[tpcds]]\nname = 'tpcds'").unwrap();
+        serde_saphyr::from_str("tpch:\n  type: tpch\ntpcds:\n  type: tpcds\n").unwrap();
     let mut manager = CatalogManager::new();
     manager.load_catalogs(&configs).unwrap();
     let context = Arc::new(LakeletContext {

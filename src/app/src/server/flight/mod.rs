@@ -376,7 +376,6 @@ mod tests {
     use datafusion::arrow::record_batch::RecordBatch;
     use datafusion::catalog::information_schema::INFORMATION_SCHEMA;
     use futures::StreamExt;
-    use lakelet_storage::storage::Storage;
     use std::collections::HashMap;
     use std::path::Path;
     use tonic::transport::Channel;
@@ -394,11 +393,11 @@ mod tests {
     fn paimon_service(warehouse: &Path) -> LakeletFlightSqlService {
         let context = Arc::new(LakeletContext::default());
         let config = Arc::new(PaimonFSCatalogConfig {
-            name: "paimon_fs".into(),
             warehouse: warehouse.to_str().unwrap().into(),
-            storage: Storage::default(),
         });
-        let catalog = Arc::new(PaimonFSCatalog::try_new(context.clone(), config).unwrap());
+        let catalog = Arc::new(
+            PaimonFSCatalog::try_new("paimon_fs".into(), context.clone(), config).unwrap(),
+        );
         LakeletFlightSqlService::new(
             Arc::new(LakeletCatalogProviderList::from_catalogs(HashMap::from([
                 (

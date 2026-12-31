@@ -6,7 +6,7 @@ use datafusion::catalog::TableProvider;
 use datafusion::common::ResolvedTableReference;
 use datafusion::common::Result;
 use datafusion::error::DataFusionError;
-use lakelet_storage::storage::Storage;
+use lakelet_storage::storage::StorageManager;
 use std::sync::Arc;
 
 pub struct DeltaTableProviderFactory {}
@@ -16,7 +16,7 @@ impl DeltaTableProviderFactory {
         table_reference: ResolvedTableReference,
         table_location: String,
         metadata_table_type: Option<MetadataTableType>,
-        storage: Storage,
+        storage_manager: Arc<StorageManager>,
     ) -> Result<Arc<dyn TableProvider>> {
         if let Some(metadata_table_type) = metadata_table_type {
             return Err(DataFusionError::NotImplemented(format!(
@@ -24,7 +24,7 @@ impl DeltaTableProviderFactory {
             )));
         }
         let table_provider =
-            DeltaTableProvider::try_new(table_reference, table_location, storage).await?;
+            DeltaTableProvider::try_new(table_reference, table_location, storage_manager).await?;
         Ok(Arc::new(table_provider))
     }
 }

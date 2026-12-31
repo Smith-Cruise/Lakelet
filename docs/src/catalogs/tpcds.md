@@ -4,19 +4,20 @@ icon: lucide/database
 
 # TPC-DS
 
-Configure `[[catalog.tpcds]]` to query read-only TPC-DS tables. Lakelet
+Configure `type: tpcds` under `catalog` to query read-only TPC-DS tables. Lakelet
 generates the data on demand.
 
 ## Configuration
 
-```toml
-[[catalog.tpcds]]
-name = "tpcds"
+```yaml
+catalog:
+  tpcds:
+    type: tpcds
 ```
 
 | Option | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | String | Yes | Unique catalog name used in SQL. |
+| `type` | String | Yes | Must be `tpcds`. |
 
 ## Schemas
 

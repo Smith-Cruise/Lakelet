@@ -55,7 +55,7 @@ python3 benchmark/run_benchmark.py \
   --runs 1 \
   --query q01 \
   --bin target/debug/lakelet \
-  --config config.toml
+  --config config.yaml
 ```
 
 Run the full TPC-H suite:
@@ -68,7 +68,7 @@ python3 benchmark/run_benchmark.py \
   --default-schema tpch_hive_sf1 \
   --runs 1 \
   --bin target/debug/lakelet \
-  --config config.toml
+  --config config.yaml
 ```
 
 The Lakelet runner starts one `lakelet --server` process for the
@@ -77,7 +77,7 @@ The connection sends the requested default catalog and schema as Flight SQL
 request headers.
 
 The runner reads the Flight SQL port from `server-port` under the
-config file's `[server]` table. It uses port `32010` when the option is omitted.
+config file's `server` section. It uses port `32010` when the option is omitted.
 The configured port must be free before the benchmark starts.
 
 Elapsed time starts immediately before ADBC executes the SQL and ends after the

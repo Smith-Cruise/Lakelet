@@ -4,12 +4,12 @@ icon: lucide/server
 
 # Server
 
-The optional `[server]` table configures the DataFusion query engine runtime.
+The optional `server` section configures the query engine runtime.
 
-```toml
-[server]
-memory-limit = "4GB"
-server-port = 32010
+```yaml
+server:
+  memory-limit: "4GB"
+  server-port: 32010
 ```
 
 | Option | Type | Required | Default | Description |

@@ -1,0 +1,117 @@
+# Lakelet configuration demo.
+# Copy this file, adjust the values, and pass it via `--config <path>`.
+# All keys use kebab-case. Required fields are marked; everything else is optional.
+
+# ---------------------------------------------------------------------------
+# Server-wide settings.
+# ---------------------------------------------------------------------------
+server:
+  # Optional. Caps the query engine memory usage.
+  # If omitted, defaults to 80% of the effective total system memory.
+  # Accepts a number with an optional unit suffix (case-insensitive):
+  # b, kb, mb, gb, tb. A bare number is treated as bytes. Example: "4GB".
+  memory-limit: "4GB"
+  # Optional, default 32010. Port the server started with `--server` listens
+  # on; Flight SQL and the web UI share it.
+  server-port: 32010
+
+# ---------------------------------------------------------------------------
+# Object-store credentials and endpoints.
+# Each key is a unique storage name. Locations are matched against `scopes`
+# using case-sensitive literal longest-prefix matching.
+# HDFS requires no storage configuration.
+# ---------------------------------------------------------------------------
+storage:
+  prod_s3:
+    # Required: "s3" or "oss".
+    type: s3
+    # Optional. Falls back to AWS_REGION / AWS_DEFAULT_REGION.
+    region: "us-west-2"
+    # Optional. If omitted, the default AWS credential chain is used.
+    access-key: "ak"
+    secret-key: "sk"
+    # Required non-empty array of URI prefixes. Add both "s3://..." and
+    # "s3a://..." entries if your tables use both schemes.
+    scopes:
+      - "s3://prod-warehouse/"
+      - "s3a://prod-warehouse/"
+
+  local_minio:
+    type: s3
+    endpoint: "http://127.0.0.1:9000"
+    region: "us-east-1"
+    access-key: "admin"
+    secret-key: "password"
+    path-style-access: true
+    scopes:
+      - "s3://bucket/"
+
+  hangzhou_oss:
+    type: oss
+    # Required for Aliyun OSS (no environment fallback).
+    endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+    access-key: "ak"
+    secret-key: "sk"
+    scopes:
+      - "oss://my-oss-bucket/"
+
+# ---------------------------------------------------------------------------
+# Catalogs. Each key is a unique catalog name used in SQL
+# (e.g. `USE CATALOG glue_catalog;`).
+# ---------------------------------------------------------------------------
+catalog:
+  # AWS Glue catalog.
+  glue_catalog:
+    type: glue
+    # Optional. AWS region of the Glue metastore.
+    region: "us-west-2"
+    # Optional. Static credentials for Glue. If omitted, the default AWS
+    # credential chain (env vars, profile, IAM role, ...) is used.
+    access-key: "ak"
+    secret-key: "sk"
+    # Optional. Custom Glue API endpoint URL.
+    # endpoint: "http://127.0.0.1:4566"
+
+  # Hive Metastore (HMS) catalog.
+  hms_catalog:
+    type: hms
+    # Required. Thrift metastore address as host:port.
+    metastore-uri: "127.0.0.1:9087"
+
+  # Paimon filesystem catalog.
+  # Serves Paimon tables only; metadata is read directly from the warehouse
+  # directory (layout: warehouse/<database>.db/<table>).
+  paimon_fs_catalog:
+    type: paimon-fs
+    # Required. Warehouse root path: an object-store path (s3://bucket/warehouse)
+    # or a local file:// URI (file:///data/paimon/warehouse).
+    warehouse: "s3://bucket/warehouse"
+
+  # Iceberg Hadoop catalog.
+  iceberg_hadoop_catalog:
+    type: iceberg-hadoop
+    # Required. Warehouse root path (local path, file://, s3://, s3a://, oss://, or hdfs://).
+    warehouse: "s3://bucket/iceberg-warehouse"
+
+  # Iceberg REST catalog.
+  iceberg_rest_catalog:
+    type: iceberg-rest
+    # Required. HTTP(S) base URL, without credentials or query parameters.
+    uri: "https://catalog.example.com"
+    # Optional. Warehouse identifier, passed unchanged to the service.
+    warehouse: "warehouse_name"
+    # Optional. Bearer token for authenticating requests to the REST service.
+    token: "<REST catalog access token>"
+    # Optional, default true. Uses credentials vended by the REST catalog first;
+    # set to false to always use Lakelet's `storage` scope matching instead.
+    # vended-credentials: true
+
+  # TPC-H catalog. Read-only generated data (schemas: sf1, sf10, sf100, sf300, sf1000).
+  # Example: SELECT * FROM tpch_catalog.sf1.nation LIMIT 10;
+  tpch_catalog:
+    type: tpch
+
+  # TPC-DS catalog. Read-only generated data (schemas: sf1, sf10, sf100, sf300, sf1000).
+  # Example: SELECT * FROM tpcds_catalog.sf1.date_dim LIMIT 10;
+  tpcds_catalog:
+    type: tpcds

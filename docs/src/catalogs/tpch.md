@@ -4,19 +4,20 @@ icon: lucide/database
 
 # TPC-H
 
-Configure `[[catalog.tpch]]` to query read-only TPC-H tables. Lakelet
+Configure `type: tpch` under `catalog` to query read-only TPC-H tables. Lakelet
 generates the data on demand.
 
 ## Configuration
 
-```toml
-[[catalog.tpch]]
-name = "tpch"
+```yaml
+catalog:
+  tpch:
+    type: tpch
 ```
 
 | Option | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | String | Yes | Unique catalog name used in SQL. |
+| `type` | String | Yes | Must be `tpch`. |
 
 ## Schemas
 

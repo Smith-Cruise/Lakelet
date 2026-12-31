@@ -21,6 +21,7 @@ use url::Url;
 
 use super::IcebergHadoopCatalogConfig;
 use crate::table_format::iceberg::iceberg_file_io::IcebergStorageFactory;
+use lakelet_storage::storage::StorageManager;
 
 const URI_PATH: &AsciiSet = &CONTROLS.add(b' ').add(b'%').add(b'#').add(b'?');
 const SUFFIXES: [&str; 3] = [".metadata.json", ".gz.metadata.json", ".metadata.json.gz"];
@@ -76,7 +77,10 @@ fn version_number(name: &str) -> Option<u64> {
 }
 
 impl HadoopCatalog {
-    pub(super) fn new(config: &IcebergHadoopCatalogConfig) -> DfResult<Self> {
+    pub(super) fn new(
+        config: &IcebergHadoopCatalogConfig,
+        storage_manager: Arc<StorageManager>,
+    ) -> DfResult<Self> {
         let warehouse = &config.warehouse;
         let path = if Path::new(warehouse).is_absolute() {
             Path::new(warehouse).to_owned()
@@ -91,15 +95,14 @@ impl HadoopCatalog {
                     DataFusionError::Configuration("Invalid local warehouse URL".into())
                 })?,
                 "s3" | "s3a" | "oss" | "hdfs" if url.host_str().is_some() => {
-                    let operator = config
-                        .storage
-                        .build_operator(url.scheme(), url.authority())?;
+                    let operator = (*storage_manager.get_operator_for_location(warehouse)?).clone();
                     let prefix = percent_decode_str(url.path().trim_matches('/'))
                         .decode_utf8()
                         .map_err(|e| DataFusionError::Configuration(e.to_string()))?
                         .into_owned();
                     let file_io = FileIOBuilder::new(Arc::new(IcebergStorageFactory::new(
-                        config.storage.clone(),
+                        storage_manager,
+                        false,
                     )))
                     .build();
                     return Ok(Self {
@@ -491,15 +494,11 @@ mod tests {
     use super::*;
     use iceberg::spec::{NestedField, PrimitiveType, Schema, Type};
     use lakelet_storage::s3_storage::S3Storage;
-    use lakelet_storage::storage::Storage;
+    use lakelet_storage::storage::{StorageConfig, StorageConfigs, StorageManager};
     use tempfile::TempDir;
 
     fn local_config(warehouse: String) -> IcebergHadoopCatalogConfig {
-        IcebergHadoopCatalogConfig {
-            name: "lake".to_string(),
-            warehouse,
-            storage: Storage::default(),
-        }
+        IcebergHadoopCatalogConfig { warehouse }
     }
 
     fn simple_schema() -> Schema {
@@ -519,24 +518,36 @@ mod tests {
         let abs = temp.path().to_str().unwrap().to_string();
         let file_uri = Url::from_directory_path(temp.path()).unwrap().to_string();
 
-        assert!(HadoopCatalog::new(&local_config(abs)).is_ok());
-        assert!(HadoopCatalog::new(&local_config(file_uri)).is_ok());
         assert!(
-            HadoopCatalog::new(&local_config("hdfs://namenode:8020/warehouse".to_string())).is_ok()
+            HadoopCatalog::new(&local_config(abs), Arc::new(StorageManager::default())).is_ok()
+        );
+        assert!(
+            HadoopCatalog::new(&local_config(file_uri), Arc::new(StorageManager::default()))
+                .is_ok()
+        );
+        assert!(
+            HadoopCatalog::new(
+                &local_config("hdfs://namenode:8020/warehouse".to_string()),
+                Arc::new(StorageManager::default()),
+            )
+            .is_ok()
         );
 
         let s3_config = IcebergHadoopCatalogConfig {
-            name: "s3_lake".to_string(),
             warehouse: "s3://bucket/prefix/warehouse".to_string(),
-            storage: Storage {
-                s3_storage: Some(S3Storage {
+        };
+        let storage_manager = Arc::new(
+            StorageManager::from_configs(&StorageConfigs::from([(
+                "s3_bucket".to_string(),
+                StorageConfig::S3(S3Storage {
                     region: Some("us-east-1".to_string()),
+                    scopes: vec!["s3://bucket/".to_string()],
                     ..Default::default()
                 }),
-                oss_storage: None,
-            },
-        };
-        let cat = HadoopCatalog::new(&s3_config).unwrap();
+            )]))
+            .unwrap(),
+        );
+        let cat = HadoopCatalog::new(&s3_config, storage_manager).unwrap();
         assert_eq!(cat.prefix, "prefix/warehouse");
         assert!(!cat.local);
 
@@ -547,7 +558,11 @@ mod tests {
             "gcs://bucket/warehouse",
         ] {
             assert!(
-                HadoopCatalog::new(&local_config(invalid.to_string())).is_err(),
+                HadoopCatalog::new(
+                    &local_config(invalid.to_string()),
+                    Arc::new(StorageManager::default()),
+                )
+                .is_err(),
                 "expected error for {invalid}"
             );
         }
@@ -568,8 +583,11 @@ mod tests {
     #[tokio::test]
     async fn test_hadoop_catalog_crud_and_drop() {
         let temp = TempDir::new().unwrap();
-        let catalog =
-            HadoopCatalog::new(&local_config(temp.path().to_str().unwrap().to_string())).unwrap();
+        let catalog = HadoopCatalog::new(
+            &local_config(temp.path().to_str().unwrap().to_string()),
+            Arc::new(StorageManager::default()),
+        )
+        .unwrap();
         let ns = NamespaceIdent::new("sales".to_string());
 
         assert!(!catalog.namespace_exists(&ns).await.unwrap());
