@@ -4,7 +4,9 @@ use crate::s3_storage::S3Storage;
 use datafusion::catalog::Session;
 use datafusion::common::DataFusionError;
 use datafusion::common::Result;
-use datafusion::execution::object_store::ObjectStoreUrl;
+use datafusion::execution::object_store::{
+    DefaultObjectStoreRegistry, ObjectStoreRegistry, ObjectStoreUrl,
+};
 use datafusion::object_store::ObjectStore;
 use object_store_opendal::OpendalStore;
 use opendal::Operator;
@@ -272,6 +274,54 @@ impl StorageManager {
             None => {}
         }
         map
+    }
+}
+
+/// [`ObjectStoreRegistry`] backed by [`StorageManager`] for remote schemes
+/// (`s3://`, `s3a://`, `oss://`, `hdfs://`) and [`DefaultObjectStoreRegistry`]
+/// for local filesystem (`file://`) and explicitly registered stores.
+#[derive(Debug)]
+pub struct LakeletObjectStoreRegistry {
+    inner: DefaultObjectStoreRegistry,
+    storage_manager: Arc<StorageManager>,
+}
+
+impl LakeletObjectStoreRegistry {
+    pub fn new(storage_manager: Arc<StorageManager>) -> Self {
+        Self {
+            inner: DefaultObjectStoreRegistry::new(),
+            storage_manager,
+        }
+    }
+}
+
+impl ObjectStoreRegistry for LakeletObjectStoreRegistry {
+    fn register_store(
+        &self,
+        url: &Url,
+        store: Arc<dyn ObjectStore>,
+    ) -> Option<Arc<dyn ObjectStore>> {
+        self.inner.register_store(url, store)
+    }
+
+    fn deregister_store(&self, url: &Url) -> Result<Arc<dyn ObjectStore>> {
+        self.inner.deregister_store(url)
+    }
+
+    fn get_store(&self, url: &Url) -> Result<Arc<dyn ObjectStore>> {
+        if let Ok(store) = self.inner.get_store(url) {
+            return Ok(store);
+        }
+        if url.authority().is_empty() {
+            return Err(DataFusionError::Plan(format!(
+                "Storage URL '{url}' is missing a bucket or host"
+            )));
+        }
+        let store = self
+            .storage_manager
+            .build_root_object_store_for_location(url.as_str())?;
+        self.inner.register_store(url, Arc::clone(&store));
+        Ok(store)
     }
 }
 
@@ -873,5 +923,73 @@ bucket_b:
             .unwrap();
         assert!(Arc::ptr_eq(&hdfs1, &hdfs2));
         assert!(!Arc::ptr_eq(&hdfs1, &hdfs3));
+    }
+
+    #[test]
+    fn test_lakelet_object_store_registry() {
+        let manager = Arc::new(parse_manager(
+            r#"
+local_s3:
+  type: s3
+  scopes:
+    - "s3://bucket/"
+  region: "us-east-1"
+  endpoint: "http://127.0.0.1:9000"
+  access-key: "ak"
+  secret-key: "sk"
+  path-style-access: true
+hangzhou_oss:
+  type: oss
+  scopes:
+    - "oss://oss-bucket/"
+  endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+  access-key: "ak"
+  secret-key: "sk"
+"#,
+        ));
+        let registry = LakeletObjectStoreRegistry::new(manager);
+
+        // Local filesystem is available out of the box.
+        assert!(
+            registry
+                .get_store(&Url::parse("file:///tmp").unwrap())
+                .is_ok()
+        );
+
+        // Remote S3/S3A/OSS locations build lazily via StorageManager and cache.
+        let s3_url = Url::parse("s3://bucket/").unwrap();
+        let s3_first = registry.get_store(&s3_url).unwrap();
+        let s3_second = registry.get_store(&s3_url).unwrap();
+        assert!(Arc::ptr_eq(&s3_first, &s3_second));
+
+        assert!(
+            registry
+                .get_store(&Url::parse("s3a://bucket/").unwrap())
+                .is_ok()
+        );
+        assert!(
+            registry
+                .get_store(&Url::parse("oss://oss-bucket/").unwrap())
+                .is_ok()
+        );
+
+        // Explicitly registered stores take precedence over StorageManager.
+        let mem: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let custom_url = Url::parse("s3://in-memory/").unwrap();
+        registry.register_store(&custom_url, Arc::clone(&mem));
+        let resolved = registry.get_store(&custom_url).unwrap();
+        assert!(Arc::ptr_eq(&mem, &resolved));
+
+        // Missing authority reports a Plan error rather than an Internal error.
+        let missing_auth = registry
+            .get_store(&Url::parse("s3:///no-bucket").unwrap())
+            .unwrap_err();
+        assert!(matches!(missing_auth, DataFusionError::Plan(_)));
+
+        // Unsupported schemes report NotImplemented.
+        let unsupported = registry
+            .get_store(&Url::parse("gcs://bucket/").unwrap())
+            .unwrap_err();
+        assert!(matches!(unsupported, DataFusionError::NotImplemented(_)));
     }
 }

@@ -13,11 +13,11 @@ use arrow_flight::flight_service_server::FlightServiceServer;
 use clap::Parser;
 use datafusion::common::error::Result;
 use datafusion::error::DataFusionError;
-use datafusion::execution::object_store::DefaultObjectStoreRegistry;
 use datafusion::execution::runtime_env::RuntimeEnv;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use datafusion_cli::print_format::PrintFormat;
 use datafusion_cli::print_options::MaxRows;
+use lakelet_storage::storage::LakeletObjectStoreRegistry;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -153,7 +153,9 @@ async fn async_run(lakelet_context: Arc<LakeletContext>, args: LakeletArgs) -> R
         .with_metadata_cache_limit(128 * 1024 * 1024) // 128MB parquet metadata cache
         .with_object_list_cache_limit(5 * 1024 * 1024) // 5MB
         .with_object_list_cache_ttl(Some(Duration::from_hours(1))) // 1 hour cache
-        .with_object_store_registry(Arc::new(DefaultObjectStoreRegistry::new()))
+        .with_object_store_registry(Arc::new(LakeletObjectStoreRegistry::new(
+            lakelet_context.storage_manager.clone(),
+        )))
         .build_arc()?;
 
     let catalog_provider_list = Arc::new(LakeletCatalogProviderList::new(lakelet_context.clone())?);

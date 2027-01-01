@@ -1,3 +1,4 @@
+pub(crate) mod files;
 mod full_text_search;
 mod vector_search;
 
@@ -15,6 +16,7 @@ use datafusion::logical_expr::sqlparser::ast::{
 use datafusion::prelude::SessionContext;
 use datafusion::sql::planner::object_name_to_table_reference;
 use datafusion_cli::functions::MetadataCacheFunc;
+use files::{FILES_UDTF_NAME, FilesTableFunction};
 use full_text_search::{FULL_TEXT_SEARCH_UDTF_NAME, FullTextSearchTableFunction};
 use futures::FutureExt;
 use std::ops::ControlFlow;
@@ -45,28 +47,41 @@ pub(crate) fn register_udtfs(session_context: &SessionContext) {
         Arc::new(FullTextSearchTableFunction),
     );
     session_context.register_udtf(VECTOR_SEARCH_UDTF_NAME, Arc::new(VectorSearchTableFunction));
+    session_context.register_udtf(FILES_UDTF_NAME, Arc::new(FilesTableFunction::default()));
 }
 
-/// Normalize case-insensitive table-targeting UDTF invocations (`full_text_search`,
-/// `vector_search`) in `statement` and collect their target table references
-/// for async catalog/table resolution.
+/// Targets discovered in UDTF calls that must be resolved asynchronously
+/// before synchronous SQL planning runs.
+pub(crate) struct PreprocessedUdtfs {
+    pub(crate) table_references: Vec<TableReference>,
+    pub(crate) file_paths: Vec<String>,
+}
+
+/// Normalize case-insensitive built-in UDTF invocations (`full_text_search`,
+/// `vector_search`, `files`) in `statement` and collect their target table
+/// references and file paths for async pre-resolution.
 pub(crate) fn preprocess_statement(
     statement: &mut Statement,
     enable_ident_normalization: bool,
-) -> Result<Vec<TableReference>> {
+) -> Result<PreprocessedUdtfs> {
     let mut visitor = TableUdtfVisitor {
         enable_ident_normalization,
         table_references: Vec::new(),
+        file_paths: Vec::new(),
     };
     if let ControlFlow::Break(err) = statement.visit(&mut visitor) {
         return Err(err);
     }
-    Ok(visitor.table_references)
+    Ok(PreprocessedUdtfs {
+        table_references: visitor.table_references,
+        file_paths: visitor.file_paths,
+    })
 }
 
 struct TableUdtfVisitor {
     enable_ident_normalization: bool,
     table_references: Vec<TableReference>,
+    file_paths: Vec<String>,
 }
 
 impl VisitorMut for TableUdtfVisitor {
@@ -92,13 +107,40 @@ impl VisitorMut for TableUdtfVisitor {
             return ControlFlow::Continue(());
         };
 
-        let matched = TABLE_UDTFS.into_iter().find(|&(udtf_name, _)| {
+        let matches_udtf = |udtf_name: &str| {
             if ident.quote_style.is_none() {
                 ident.value.eq_ignore_ascii_case(udtf_name)
             } else {
                 ident.value == udtf_name
             }
-        });
+        };
+
+        if matches_udtf(FILES_UDTF_NAME) {
+            if ident.quote_style.is_none() {
+                ident.value = FILES_UDTF_NAME.to_string();
+            }
+            if table_func_args.args.len() != files::EXPECTED_ARG_COUNT {
+                return ControlFlow::Continue(());
+            }
+            let Some(raw_path) = extract_sql_string_literal(&table_func_args.args[0]) else {
+                return ControlFlow::Break(plan_datafusion_err!(
+                    "{FILES_UDTF_NAME}: path must be a single-quoted string literal"
+                ));
+            };
+            if raw_path.trim().is_empty() {
+                return ControlFlow::Break(plan_datafusion_err!(
+                    "{FILES_UDTF_NAME}: path must not be empty"
+                ));
+            }
+            if !self.file_paths.iter().any(|existing| existing == raw_path) {
+                self.file_paths.push(raw_path.to_string());
+            }
+            return ControlFlow::Continue(());
+        }
+
+        let matched = TABLE_UDTFS
+            .into_iter()
+            .find(|&(udtf_name, _)| matches_udtf(udtf_name));
         let Some((fn_name, expected_arg_count)) = matched else {
             return ControlFlow::Continue(());
         };
