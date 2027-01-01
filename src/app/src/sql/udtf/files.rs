@@ -1,7 +1,7 @@
 use super::extract_string_literal;
 use datafusion::catalog::{TableFunctionArgs, TableFunctionImpl, TableProvider};
 use datafusion::common::{
-    DataFusionError, Result, TableReference, internal_datafusion_err, plan_datafusion_err, plan_err,
+    Result, TableReference, internal_datafusion_err, plan_datafusion_err, plan_err,
 };
 use datafusion::datasource::listing::{
     ListingTable, ListingTableConfig, ListingTableConfigExt, ListingTableUrl,
@@ -76,11 +76,7 @@ pub(crate) async fn resolve_files_table(
     }
     let config = ListingTableConfig::new(table_url)
         .infer_options(state)
-        .await
-        .map_err(|err| match err {
-            DataFusionError::Plan(_) | DataFusionError::NotImplemented(_) => err,
-            other => plan_datafusion_err!("{FILES_UDTF_NAME}: {other}"),
-        })?
+        .await?
         .infer_partitions_from_path(state)
         .await?
         .infer_schema(state)
@@ -169,13 +165,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn files_validates_arguments_and_maps_infer_errors() -> Result<()> {
-        let dir = TempDir::new()?;
+    async fn files_validates_arguments() {
         let session = ExtendedSessionContext::default();
-        let missing_sql = format!(
-            "SELECT * FROM files('{}')",
-            dir.path().join("missing.parquet").display()
-        );
 
         for (sql, expected) in [
             ("SELECT * FROM files()", "files requires 1 argument"),
@@ -196,7 +187,6 @@ mod tests {
                 "SELECT * FROM files('   ')",
                 "files: path must not be empty",
             ),
-            (missing_sql.as_str(), "No files for table"),
         ] {
             let err = session.sql(sql).await.unwrap_err();
             assert!(
@@ -208,8 +198,6 @@ mod tests {
                 "unexpected error for `{sql}`: {err}"
             );
         }
-
-        Ok(())
     }
 
     #[tokio::test]

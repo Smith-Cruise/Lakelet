@@ -309,6 +309,10 @@ impl ObjectStoreRegistry for LakeletObjectStoreRegistry {
     }
 
     fn get_store(&self, url: &Url) -> Result<Arc<dyn ObjectStore>> {
+        if url.scheme() == "file" {
+            // for file://, don't need to pass StorageManager
+            return self.inner.get_store(url);
+        }
         if let Ok(store) = self.inner.get_store(url) {
             return Ok(store);
         }
@@ -949,6 +953,22 @@ bucket_b:
         registry.register_store(&custom_url, Arc::clone(&mem));
         let resolved = registry.get_store(&custom_url).unwrap();
         assert!(Arc::ptr_eq(&mem, &resolved));
+
+        // Local file URLs are handled solely by DefaultObjectStoreRegistry and
+        // never fall through to StorageManager (so a non-empty host does not
+        // report `unsupported storage scheme: file`).
+        let file_with_host = registry
+            .get_store(&Url::parse("file://data/users.parquet").unwrap())
+            .unwrap_err();
+        assert!(!matches!(
+            file_with_host,
+            DataFusionError::NotImplemented(_)
+        ));
+        assert!(
+            file_with_host
+                .to_string()
+                .contains("No suitable object store found")
+        );
 
         // Missing authority reports a Plan error rather than an Internal error.
         let missing_auth = registry
