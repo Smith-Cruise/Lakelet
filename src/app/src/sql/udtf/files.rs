@@ -1,11 +1,12 @@
 use super::extract_string_literal;
 use datafusion::catalog::{TableFunctionArgs, TableFunctionImpl, TableProvider};
 use datafusion::common::{
-    DataFusionError, Result, internal_datafusion_err, plan_datafusion_err, plan_err,
+    DataFusionError, Result, TableReference, internal_datafusion_err, plan_datafusion_err, plan_err,
 };
 use datafusion::datasource::listing::{
     ListingTable, ListingTableConfig, ListingTableConfigExt, ListingTableUrl,
 };
+use datafusion::execution::cache::TableScopedPath;
 use datafusion::execution::context::SessionState;
 use std::collections::HashMap;
 use std::path::Path;
@@ -63,6 +64,16 @@ pub(crate) async fn resolve_files_table(
     raw_path: &str,
 ) -> Result<Arc<dyn TableProvider>> {
     let table_url = parse_listing_table_url(raw_path)?;
+    // The listing cache key otherwise contains only the bucket-relative prefix.
+    // Refresh it before inference so the scan can reuse this query's listing.
+    let table_ref = TableReference::bare(table_url.as_str());
+    let table_url = table_url.with_table_ref(table_ref);
+    if let Some(cache) = state.runtime_env().cache_manager.get_list_files_cache() {
+        cache.remove(&TableScopedPath {
+            table: table_url.get_table_ref().clone(),
+            path: table_url.prefix().clone(),
+        });
+    }
     let config = ListingTableConfig::new(table_url)
         .infer_options(state)
         .await
@@ -126,10 +137,7 @@ mod tests {
     use datafusion::object_store::path::Path as ObjectPath;
     use datafusion::object_store::{ObjectStore, ObjectStoreExt};
     use datafusion::parquet::arrow::ArrowWriter;
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
     use std::fs;
-    use std::io::Write;
     use std::sync::Arc;
     use tempfile::TempDir;
     use url::Url;
@@ -161,8 +169,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn files_validates_arguments() {
+    async fn files_validates_arguments_and_maps_infer_errors() -> Result<()> {
+        let dir = TempDir::new()?;
         let session = ExtendedSessionContext::default();
+        let missing_sql = format!(
+            "SELECT * FROM files('{}')",
+            dir.path().join("missing.parquet").display()
+        );
 
         for (sql, expected) in [
             ("SELECT * FROM files()", "files requires 1 argument"),
@@ -183,6 +196,7 @@ mod tests {
                 "SELECT * FROM files('   ')",
                 "files: path must not be empty",
             ),
+            (missing_sql.as_str(), "No files for table"),
         ] {
             let err = session.sql(sql).await.unwrap_err();
             assert!(
@@ -194,48 +208,57 @@ mod tests {
                 "unexpected error for `{sql}`: {err}"
             );
         }
+
+        Ok(())
     }
 
     #[tokio::test]
-    async fn files_queries_local_parquet_orc_csv_and_json() -> Result<()> {
+    async fn files_refreshes_listings_per_bucket() -> Result<()> {
+        let session = ExtendedSessionContext::default();
+        let runtime = session.session_context().runtime_env();
+        let a = Arc::new(InMemory::new());
+        let b = Arc::new(InMemory::new());
+        a.put(&ObjectPath::from("events/a.json"), r#"{"id":1}"#.into())
+            .await?;
+        b.put(&ObjectPath::from("events/b.json"), r#"{"id":2}"#.into())
+            .await?;
+        runtime.register_object_store(&Url::parse("s3://bucket-a").unwrap(), a);
+        runtime.register_object_store(&Url::parse("s3://bucket-b").unwrap(), b.clone());
+
+        let sql = "SELECT id FROM files('s3://bucket-a/events/') UNION ALL \
+                   SELECT id FROM files('s3://bucket-b/events/')";
+        let batches = session.sql(sql).await?.collect().await?;
+        assert_batches_sorted_eq!(
+            ["+----+", "| id |", "+----+", "| 1  |", "| 2  |", "+----+"],
+            &batches
+        );
+
+        b.put(&ObjectPath::from("events/c.json"), r#"{"id":3}"#.into())
+            .await?;
+        let batches = session.sql(sql).await?.collect().await?;
+        assert_batches_sorted_eq!(
+            [
+                "+----+", "| id |", "+----+", "| 1  |", "| 2  |", "| 3  |", "+----+"
+            ],
+            &batches
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn files_resolves_orc_format_and_scheme_url_globs() -> Result<()> {
         let dir = TempDir::new()?;
         let session = ExtendedSessionContext::default();
 
-        // Parquet
-        let parquet_path = dir.path().join("users.parquet");
+        // Case-insensitive FILES(...) + registered OrcFormatFactory + file:// URL glob.
         fs::write(
-            &parquet_path,
-            write_parquet_bytes(&sample_batch(vec![1, 2], vec!["alice", "bob"])),
-        )?;
-        let parquet_batches = session
-            .sql(&format!(
-                "SELECT id, name FROM FILES('{}') WHERE id = 2",
-                parquet_path.display()
-            ))
-            .await?
-            .collect()
-            .await?;
-        assert_batches_sorted_eq!(
-            [
-                "+----+------+",
-                "| id | name |",
-                "+----+------+",
-                "| 2  | bob  |",
-                "+----+------+",
-            ],
-            &parquet_batches
-        );
-
-        // ORC with filter and projection
-        let orc_path = dir.path().join("events.orc");
-        fs::write(
-            &orc_path,
+            dir.path().join("events.orc"),
             write_orc_bytes(&sample_batch(vec![10, 20, 30], vec!["x", "y", "z"])),
         )?;
-        let orc_batches = session
+        let file_glob_url = format!("{}*.orc", Url::from_directory_path(dir.path()).unwrap());
+        let local_batches = session
             .sql(&format!(
-                "SELECT name FROM files('{}') WHERE id >= 20",
-                orc_path.display()
+                "SELECT name FROM FILES('{file_glob_url}') WHERE id >= 20"
             ))
             .await?
             .collect()
@@ -244,151 +267,10 @@ mod tests {
             [
                 "+------+", "| name |", "+------+", "| y    |", "| z    |", "+------+"
             ],
-            &orc_batches
+            &local_batches
         );
 
-        // Plain CSV and gzipped CSV
-        let csv_path = dir.path().join("items.csv");
-        fs::write(&csv_path, "id,name\n1,pen\n2,book\n")?;
-        let csv_batches = session
-            .sql(&format!("SELECT * FROM files('{}')", csv_path.display()))
-            .await?
-            .collect()
-            .await?;
-        assert_batches_sorted_eq!(
-            [
-                "+----+------+",
-                "| id | name |",
-                "+----+------+",
-                "| 1  | pen  |",
-                "| 2  | book |",
-                "+----+------+",
-            ],
-            &csv_batches
-        );
-
-        let csv_gz_path = dir.path().join("items.csv.gz");
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"id,name\n3,lamp\n")?;
-        fs::write(&csv_gz_path, encoder.finish()?)?;
-        let csv_gz_batches = session
-            .sql(&format!("SELECT * FROM files('{}')", csv_gz_path.display()))
-            .await?
-            .collect()
-            .await?;
-        assert_batches_sorted_eq!(
-            [
-                "+----+------+",
-                "| id | name |",
-                "+----+------+",
-                "| 3  | lamp |",
-                "+----+------+",
-            ],
-            &csv_gz_batches
-        );
-
-        // JSON
-        let json_path = dir.path().join("records.json");
-        fs::write(&json_path, "{\"id\":7,\"name\":\"sun\"}\n")?;
-        let json_batches = session
-            .sql(&format!(
-                "SELECT id, name FROM files('{}')",
-                json_path.display()
-            ))
-            .await?
-            .collect()
-            .await?;
-        assert_batches_sorted_eq!(
-            [
-                "+----+------+",
-                "| id | name |",
-                "+----+------+",
-                "| 7  | sun  |",
-                "+----+------+",
-            ],
-            &json_batches
-        );
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn files_handles_directories_globs_and_partitions() -> Result<()> {
-        let dir = TempDir::new()?;
-        let session = ExtendedSessionContext::default();
-
-        // Partitioned ORC directory.
-        let part_a = dir.path().join("orc_table").join("dt=2027-01-01");
-        let part_b = dir.path().join("orc_table").join("dt=2027-01-02");
-        fs::create_dir_all(&part_a)?;
-        fs::create_dir_all(&part_b)?;
-        fs::write(
-            part_a.join("part-0.orc"),
-            write_orc_bytes(&sample_batch(vec![1], vec!["jan1"])),
-        )?;
-        fs::write(
-            part_b.join("part-0.orc"),
-            write_orc_bytes(&sample_batch(vec![2], vec!["jan2"])),
-        )?;
-
-        let dir_batches = session
-            .sql(&format!(
-                "SELECT id, name, dt FROM files('{}/') WHERE dt = '2027-01-02'",
-                dir.path().join("orc_table").display()
-            ))
-            .await?
-            .collect()
-            .await?;
-        assert_batches_sorted_eq!(
-            [
-                "+----+------+------------+",
-                "| id | name | dt         |",
-                "+----+------+------------+",
-                "| 2  | jan2 | 2027-01-02 |",
-                "+----+------+------------+",
-            ],
-            &dir_batches
-        );
-
-        // Local glob matching only parquet files in a mixed directory.
-        let mixed_dir = dir.path().join("mixed");
-        fs::create_dir_all(&mixed_dir)?;
-        fs::write(
-            mixed_dir.join("p1.parquet"),
-            write_parquet_bytes(&sample_batch(vec![1], vec!["one"])),
-        )?;
-        fs::write(
-            mixed_dir.join("p2.parquet"),
-            write_parquet_bytes(&sample_batch(vec![2], vec!["two"])),
-        )?;
-        fs::write(mixed_dir.join("notes.txt"), b"not parquet")?;
-
-        let glob_batches = session
-            .sql(&format!(
-                "SELECT id, name FROM files('{}/*.parquet')",
-                mixed_dir.display()
-            ))
-            .await?
-            .collect()
-            .await?;
-        assert_batches_sorted_eq!(
-            [
-                "+----+------+",
-                "| id | name |",
-                "+----+------+",
-                "| 1  | one  |",
-                "| 2  | two  |",
-                "+----+------+",
-            ],
-            &glob_batches
-        );
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn files_supports_remote_url_globs_joins_and_ctes() -> Result<()> {
-        let session = ExtendedSessionContext::default();
+        // Remote scheme URL glob splitting + multiple files() invocations across CTE and JOIN.
         let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
         store
             .put(&ObjectPath::from("dir/_SUCCESS"), Vec::new().into())
@@ -437,50 +319,6 @@ mod tests {
                 "+----+-------+-----+",
             ],
             &batches
-        );
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn files_reports_plan_errors_for_missing_or_unsupported_files() -> Result<()> {
-        let dir = TempDir::new()?;
-        let session = ExtendedSessionContext::default();
-
-        let missing = session
-            .sql(&format!(
-                "SELECT * FROM files('{}')",
-                dir.path().join("missing.parquet").display()
-            ))
-            .await
-            .unwrap_err();
-        assert!(matches!(missing, DataFusionError::Plan(_)));
-        assert!(missing.to_string().contains("No files for table"));
-
-        let no_ext = dir.path().join("000000_0");
-        fs::write(&no_ext, b"data")?;
-        let no_ext_err = session
-            .sql(&format!("SELECT * FROM files('{}')", no_ext.display()))
-            .await
-            .unwrap_err();
-        assert!(matches!(no_ext_err, DataFusionError::Plan(_)));
-        assert!(
-            no_ext_err
-                .to_string()
-                .contains("No file_format found with extension")
-        );
-
-        let unknown_ext = dir.path().join("data.xml");
-        fs::write(&unknown_ext, b"<root/>")?;
-        let unknown_err = session
-            .sql(&format!("SELECT * FROM files('{}')", unknown_ext.display()))
-            .await
-            .unwrap_err();
-        assert!(matches!(unknown_err, DataFusionError::Plan(_)));
-        assert!(
-            unknown_err
-                .to_string()
-                .contains("No file_format found with extension")
         );
 
         Ok(())

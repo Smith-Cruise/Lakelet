@@ -26,15 +26,14 @@ first.
 
 File format and schema are inferred automatically from the matched files:
 
-- When `path` points to a directory (for example `'data/events/'` or
-  `'s3://my-bucket/events/'`), Lakelet infers the format from the files in that
-  directory and reads matching data files. Use a glob pattern such as
-  `'s3://my-bucket/events/*.parquet'` when a directory also contains other
-  files (for example `_SUCCESS` markers).
+- The first matching file determines the format and compression suffix for
+  the scan. If a directory contains both `.csv` and `.csv.gz` files, query
+  `'*.csv'` and `'*.csv.gz'` separately. Use a pattern such as
+  `'s3://my-bucket/events/*.parquet'` to exclude markers like `_SUCCESS`.
 - Partition directories using `key=value/` segments (for example
   `dt=2026-01-01/`) are exposed automatically as partition columns.
-- Glob patterns (`*`, `?`, `[...]`) can be used on both local paths and remote
-  storage URLs to select a subset of files.
+- Use glob patterns (`*`, `?`, `[...]`) in file names on local or remote
+  storage. To select partitions, use `WHERE` on the partition columns.
 
 ## Supported File Formats
 
@@ -45,7 +44,7 @@ The file format is inferred from the file extension:
 | Parquet | `.parquet` | Internal compression supported automatically. |
 | ORC | `.orc` | Internal compression supported automatically. |
 | CSV | `.csv` | Supports `.gz`, `.bz2`, `.xz`, and `.zst` compression suffixes. |
-| JSON | `.json`, `.ndjson` | Line-delimited JSON; supports `.gz`, `.bz2`, `.xz`, and `.zst` compression suffixes. |
+| JSON | `.json` | Line-delimited JSON with optional `.gz`, `.bz2`, `.xz`, or `.zst` compression. |
 | Avro | `.avro` | |
 | Arrow IPC | `.arrow` | |
 

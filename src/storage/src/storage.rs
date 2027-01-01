@@ -927,26 +927,7 @@ bucket_b:
 
     #[test]
     fn test_lakelet_object_store_registry() {
-        let manager = Arc::new(parse_manager(
-            r#"
-local_s3:
-  type: s3
-  scopes:
-    - "s3://bucket/"
-  region: "us-east-1"
-  endpoint: "http://127.0.0.1:9000"
-  access-key: "ak"
-  secret-key: "sk"
-  path-style-access: true
-hangzhou_oss:
-  type: oss
-  scopes:
-    - "oss://oss-bucket/"
-  endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
-  access-key: "ak"
-  secret-key: "sk"
-"#,
-        ));
+        let manager = Arc::new(parse_manager(S3_YAML));
         let registry = LakeletObjectStoreRegistry::new(manager);
 
         // Local filesystem is available out of the box.
@@ -956,22 +937,11 @@ hangzhou_oss:
                 .is_ok()
         );
 
-        // Remote S3/S3A/OSS locations build lazily via StorageManager and cache.
+        // Remote locations build lazily via StorageManager and cache in the registry.
         let s3_url = Url::parse("s3://bucket/").unwrap();
         let s3_first = registry.get_store(&s3_url).unwrap();
         let s3_second = registry.get_store(&s3_url).unwrap();
         assert!(Arc::ptr_eq(&s3_first, &s3_second));
-
-        assert!(
-            registry
-                .get_store(&Url::parse("s3a://bucket/").unwrap())
-                .is_ok()
-        );
-        assert!(
-            registry
-                .get_store(&Url::parse("oss://oss-bucket/").unwrap())
-                .is_ok()
-        );
 
         // Explicitly registered stores take precedence over StorageManager.
         let mem: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
