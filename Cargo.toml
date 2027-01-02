@@ -29,7 +29,6 @@ axum = { version = "0.8", default-features = false }
 # embed web resources in lakelet binary
 rust-embed = { version = "8.12", features = ["mime-guess"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "tracing", "rt", "signal", "sync"] }
-console-subscriber = "0.5.0"
 serde = { version = "1.0.228", features = ["derive", "rc"] }
 typetag = "0.2"
 serde-saphyr = "3.2.0"
@@ -49,7 +48,6 @@ paimon-datafusion = { version = "0.5.0" }
 mimalloc = { version = "0.1", default-features = false }
 moka = { version = "0.12.16", features = ["sync"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
-lakelet-app = { path = "src/app" }
 lakelet-storage = {path = "src/storage"}
 lakelet-common = {path = "src/common"}
 

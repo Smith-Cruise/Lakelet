@@ -5081,9 +5081,9 @@ dependencies = [
 
 [[package]]
 name = "lzokay-native"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "792ba667add2798c6c3e988e630f4eb921b5cbc735044825b7111ef1582c8730"
+checksum = "96ab312376eec4f900987620048ff27d8bdc7a8095b717963cafb80ffc873905"
 dependencies = [
  "byteorder",
  "thiserror 1.0.69",
