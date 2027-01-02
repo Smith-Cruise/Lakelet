@@ -4,6 +4,7 @@ mod procedure;
 mod show;
 mod r#use;
 
+use crate::catalog::table_format::hive::OrcFormatFactory;
 use crate::catalog::{INTERNAL_CATALOG, LakeletCatalogProviderList};
 use crate::context::LakeletContext;
 use crate::parser::ExtendedParser;
@@ -16,11 +17,13 @@ use datafusion::config::ConfigOptions;
 use datafusion::dataframe::DataFrame;
 use datafusion::error::DataFusionError;
 use datafusion::execution::TaskContext;
-use datafusion::execution::runtime_env::RuntimeEnv;
+use datafusion::execution::runtime_env::{RuntimeEnv, RuntimeEnvBuilder};
 use datafusion::logical_expr::sqlparser::ast::{ObjectType, Statement};
 use datafusion::logical_expr::{ExplainFormat, LogicalPlan};
 use datafusion::prelude::{SessionConfig, SessionContext};
 use datafusion::sql::parser::Statement as DataFusionStatement;
+use lakelet_storage::storage::LakeletObjectStoreRegistry;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub struct ExtendedSessionContext {
@@ -36,7 +39,12 @@ pub struct ExtendedSessionContext {
 impl Default for ExtendedSessionContext {
     fn default() -> Self {
         let lakelet_context = Arc::new(LakeletContext::default());
-        let runtime_env = Arc::new(RuntimeEnv::default());
+        let runtime_env = RuntimeEnvBuilder::new()
+            .with_object_store_registry(Arc::new(LakeletObjectStoreRegistry::new(
+                lakelet_context.storage_manager.clone(),
+            )))
+            .build_arc()
+            .expect("the default runtime env is always constructible");
         let catalog_provider_list = Arc::new(
             LakeletCatalogProviderList::new(lakelet_context.clone())
                 .expect("the internal catalog is always constructible"),
@@ -64,6 +72,16 @@ impl ExtendedSessionContext {
         let session_config =
             SessionConfig::from(options).with_default_catalog_and_schema(catalog, schema);
         let session_context = SessionContext::new_with_config_rt(session_config, runtime_env);
+        session_context
+            .state_ref()
+            .write()
+            .register_file_format(
+                Arc::new(OrcFormatFactory::new(
+                    lakelet_context.runtime_manager.io_handle(),
+                )),
+                true,
+            )
+            .expect("registering built-in ORC file format with overwrite cannot fail");
         udtf::register_udtfs(&session_context);
         Self {
             catalog_provider_list,
@@ -162,8 +180,10 @@ impl ExtendedSessionContext {
             .config_options()
             .sql_parser
             .enable_ident_normalization;
-        let udtf_references =
-            udtf::preprocess_statement(&mut statement, enable_ident_normalization)?;
+        let udtf::PreprocessedUdtfs {
+            table_references: udtf_references,
+            file_paths,
+        } = udtf::preprocess_statement(&mut statement, enable_ident_normalization)?;
         let statement = DataFusionStatement::Statement(statement);
         let mut references = self
             .session_context
@@ -171,12 +191,29 @@ impl ExtendedSessionContext {
             .resolve_table_references(&statement)?;
         references.extend(udtf_references);
         self.resolve_tables(&references).await?;
+        self.resolve_file_tables(&file_paths).await?;
 
-        // Use fresh state so planning sees the catalogs registered above.
+        // Use fresh state so planning sees the catalogs and file tables registered above.
         self.session_context
             .state()
             .statement_to_plan(statement)
             .await
+    }
+
+    async fn resolve_file_tables(&self, file_paths: &[String]) -> Result<()> {
+        let mut resolved = HashMap::with_capacity(file_paths.len());
+        if !file_paths.is_empty() {
+            let state = self.session_context.state();
+            for path in file_paths {
+                let provider = udtf::files::resolve_files_table(&state, path).await?;
+                resolved.insert(path.clone(), provider);
+            }
+        }
+        self.session_context.register_udtf(
+            udtf::files::FILES_UDTF_NAME,
+            Arc::new(udtf::files::FilesTableFunction::new(resolved)),
+        );
+        Ok(())
     }
 
     async fn resolve_tables(&self, references: &[TableReference]) -> Result<()> {

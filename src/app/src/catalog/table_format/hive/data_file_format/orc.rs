@@ -21,15 +21,22 @@
 //! partition projections, microsecond timestamps and a dedicated I/O runtime.
 
 use super::orc_predicate::{combine_and, predicate_columns, to_orc_predicate};
+use async_trait::async_trait;
 use bytes::Bytes;
-use datafusion::arrow::datatypes::SchemaRef;
-use datafusion::common::Result;
+use datafusion::arrow::datatypes::{Schema, SchemaRef};
+use datafusion::catalog::Session;
+use datafusion::common::parsers::CompressionTypeVariant;
 use datafusion::common::tree_node::TreeNodeRecursion;
+use datafusion::common::{GetExt, Result, Statistics, internal_err, plan_err};
+use datafusion::config::ConfigOptions;
+use datafusion::datasource::file_format::file_compression_type::FileCompressionType;
+use datafusion::datasource::file_format::{FileFormat, FileFormatFactory};
 use datafusion::datasource::listing::PartitionedFile;
 use datafusion::datasource::physical_plan::{
     FileOpenFuture, FileOpener, FileScanConfig, FileSource,
 };
 use datafusion::datasource::projection::{ProjectionOpener, SplitProjection};
+use datafusion::datasource::source::DataSourceExec;
 use datafusion::datasource::table_schema::TableSchema;
 use datafusion::error::DataFusionError;
 use datafusion::object_store::{ObjectMeta, ObjectStore, ObjectStoreExt};
@@ -37,16 +44,156 @@ use datafusion::physical_expr::PhysicalExpr;
 use datafusion::physical_expr_adapter::{
     DefaultPhysicalExprAdapterFactory, PhysicalExprAdapterFactory,
 };
+use datafusion::physical_plan::ExecutionPlan;
+use datafusion::physical_plan::filter_pushdown::{FilterPushdownPropagation, PushedDown};
 use datafusion::physical_plan::metrics::ExecutionPlanMetricsSet;
 use datafusion::physical_plan::projection::ProjectionExprs;
 use futures::future::BoxFuture;
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, TryStreamExt};
 use orc_rust::ArrowReaderBuilder;
 use orc_rust::projection::ProjectionMask;
 use orc_rust::reader::AsyncChunkReader;
 use orc_rust::schema::TimestampPrecision;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::runtime::Handle;
+
+const ORC_EXTENSION: &str = "orc";
+
+/// Factory that registers the `.orc` file extension with DataFusion's session
+/// state and dispatches ORC metadata and data reads onto the dedicated I/O runtime.
+#[derive(Debug, Clone)]
+pub(crate) struct OrcFormatFactory {
+    io_handle: Handle,
+}
+
+impl OrcFormatFactory {
+    pub(crate) fn new(io_handle: Handle) -> Self {
+        Self { io_handle }
+    }
+}
+
+impl GetExt for OrcFormatFactory {
+    fn get_ext(&self) -> String {
+        ORC_EXTENSION.to_string()
+    }
+}
+
+impl FileFormatFactory for OrcFormatFactory {
+    fn create(
+        &self,
+        _state: &dyn Session,
+        format_options: &HashMap<String, String>,
+    ) -> Result<Arc<dyn FileFormat>> {
+        if let Some(compression) = format_options.get("format.compression")
+            && !compression.is_empty()
+            && !compression.eq_ignore_ascii_case("uncompressed")
+        {
+            return plan_err!("ORC does not support external file compression ({compression})");
+        }
+        Ok(Arc::new(OrcFormat::new(self.io_handle.clone())))
+    }
+
+    fn default(&self) -> Arc<dyn FileFormat> {
+        Arc::new(OrcFormat::new(self.io_handle.clone()))
+    }
+}
+
+/// [`FileFormat`] implementation for reading Apache ORC files via [`OrcSource`].
+#[derive(Debug, Clone)]
+pub(crate) struct OrcFormat {
+    io_handle: Handle,
+}
+
+impl OrcFormat {
+    pub(crate) fn new(io_handle: Handle) -> Self {
+        Self { io_handle }
+    }
+}
+
+#[async_trait]
+impl FileFormat for OrcFormat {
+    fn get_ext(&self) -> String {
+        ORC_EXTENSION.to_string()
+    }
+
+    fn get_ext_with_compression(
+        &self,
+        file_compression_type: &FileCompressionType,
+    ) -> Result<String> {
+        match file_compression_type.get_variant() {
+            CompressionTypeVariant::UNCOMPRESSED => Ok(self.get_ext()),
+            _ => internal_err!("ORC FileFormat does not support external compression"),
+        }
+    }
+
+    fn compression_type(&self) -> Option<FileCompressionType> {
+        None
+    }
+
+    async fn infer_schema(
+        &self,
+        state: &dyn Session,
+        store: &Arc<dyn ObjectStore>,
+        objects: &[ObjectMeta],
+    ) -> Result<SchemaRef> {
+        let concurrency = state
+            .config_options()
+            .execution
+            .meta_fetch_concurrency
+            .get();
+        let mut schemas: Vec<_> = futures::stream::iter(objects.iter().cloned())
+            .map(|file| {
+                let store = Arc::clone(store);
+                let io_handle = self.io_handle.clone();
+                async move {
+                    let location = file.location.clone();
+                    let reader = ObjectStoreReader {
+                        store,
+                        file,
+                        io_handle,
+                    };
+                    let schema = ArrowReaderBuilder::try_new_async(reader)
+                        .await
+                        .map_err(|e| DataFusionError::External(Box::new(e)))?
+                        .with_timestamp_precision(TimestampPrecision::Microsecond)
+                        .schema();
+                    Ok::<_, DataFusionError>((location, schema.as_ref().clone()))
+                }
+            })
+            .buffer_unordered(concurrency)
+            .try_collect()
+            .await?;
+
+        // Sort by object path so merged field order is deterministic across
+        // unordered object store listings.
+        schemas.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        let merged = Schema::try_merge(schemas.into_iter().map(|(_, schema)| schema))?;
+        Ok(Arc::new(merged))
+    }
+
+    async fn infer_stats(
+        &self,
+        _state: &dyn Session,
+        _store: &Arc<dyn ObjectStore>,
+        table_schema: SchemaRef,
+        _object: &ObjectMeta,
+    ) -> Result<Statistics> {
+        Ok(Statistics::new_unknown(&table_schema))
+    }
+
+    async fn create_physical_plan(
+        &self,
+        _state: &dyn Session,
+        conf: FileScanConfig,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        Ok(DataSourceExec::from_data_source(conf))
+    }
+
+    fn file_source(&self, table_schema: TableSchema) -> Arc<dyn FileSource> {
+        Arc::new(OrcSource::new(table_schema, self.io_handle.clone()))
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct OrcSource {
@@ -153,6 +300,38 @@ impl FileSource for OrcSource {
         let mut source = self.clone();
         source.projection = SplitProjection::new(self.table_schema.file_schema(), &projection);
         Ok(Some(Arc::new(source)))
+    }
+
+    fn try_pushdown_filters(
+        &self,
+        filters: Vec<Arc<dyn PhysicalExpr>>,
+        _config: &ConfigOptions,
+    ) -> Result<FilterPushdownPropagation<Arc<dyn FileSource>>> {
+        if filters.is_empty() {
+            return Ok(FilterPushdownPropagation::with_parent_pushdown_result(
+                vec![],
+            ));
+        }
+        // ORC predicates only perform inexact stripe/row-index pruning, so keep
+        // the parent FilterExec while attaching filters to this source.
+        let result = vec![PushedDown::No; filters.len()];
+        let mut source = self.clone();
+        let mut added = false;
+        for filter in filters {
+            if !source.pruning_filters.contains(&filter) {
+                source.pruning_filters.push(filter);
+                added = true;
+            }
+        }
+        if !added {
+            return Ok(FilterPushdownPropagation::with_parent_pushdown_result(
+                result,
+            ));
+        }
+        Ok(
+            FilterPushdownPropagation::with_parent_pushdown_result(result)
+                .with_updated_node(Arc::new(source)),
+        )
     }
 }
 
@@ -560,6 +739,86 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn orc_format_infers_merged_schema_and_rejects_external_compression() -> Result<()> {
+        use datafusion::arrow::array::{ArrayRef, StringArray, TimestampMicrosecondArray};
+        use datafusion::arrow::datatypes::TimeUnit;
+
+        let batch1 = RecordBatch::try_from_iter([
+            ("id", Arc::new(Int32Array::from(vec![1])) as ArrayRef),
+            (
+                "ts",
+                Arc::new(TimestampMicrosecondArray::from(vec![1_000_000])) as ArrayRef,
+            ),
+        ])?;
+        let batch2 = RecordBatch::try_from_iter([
+            ("id", Arc::new(Int32Array::from(vec![2])) as ArrayRef),
+            (
+                "note",
+                Arc::new(StringArray::from(vec!["hello"])) as ArrayRef,
+            ),
+        ])?;
+
+        let write_orc = |batch: &RecordBatch| {
+            let mut bytes = Vec::new();
+            let mut writer = orc_rust::ArrowWriterBuilder::new(&mut bytes, batch.schema())
+                .try_build()
+                .unwrap();
+            writer.write(batch).unwrap();
+            writer.close().unwrap();
+            bytes
+        };
+
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let p1 = Path::from("a.orc");
+        let p2 = Path::from("b.orc");
+        store.put(&p1, write_orc(&batch1).into()).await?;
+        store.put(&p2, write_orc(&batch2).into()).await?;
+        let objects = vec![store.head(&p2).await?, store.head(&p1).await?];
+
+        let ctx = SessionContext::new();
+        let factory = OrcFormatFactory::new(Handle::current());
+        assert_eq!(factory.get_ext(), "orc");
+
+        // Reject external stream compression such as .orc.gz.
+        let mut compressed_opts = HashMap::new();
+        compressed_opts.insert("format.compression".to_string(), "gz".to_string());
+        let err = factory.create(&ctx.state(), &compressed_opts).unwrap_err();
+        assert!(matches!(err, DataFusionError::Plan(_)));
+
+        let format = factory.create(&ctx.state(), &HashMap::new())?;
+        let schema = format.infer_schema(&ctx.state(), &store, &objects).await?;
+        let names: Vec<_> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+        assert_eq!(names, vec!["id", "ts", "note"]);
+        assert_eq!(
+            schema.field_with_name("ts")?.data_type(),
+            &DataType::Timestamp(TimeUnit::Microsecond, None)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn orc_source_try_pushdown_filters_deduplicates_and_keeps_parent_filter() -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int32, true)]));
+        let source = OrcSource::new(TableSchema::from(schema), Handle::current());
+        let filter: Arc<dyn PhysicalExpr> = Arc::new(BinaryExpr::new(
+            Arc::new(Column::new("id", 0)),
+            Operator::Eq,
+            Arc::new(Literal::new(ScalarValue::Int32(Some(1)))),
+        ));
+        let config = ConfigOptions::new();
+
+        let pushed = source.try_pushdown_filters(vec![Arc::clone(&filter)], &config)?;
+        assert!(matches!(pushed.filters.as_slice(), [PushedDown::No]));
+        let updated = pushed.updated_node.expect("expected updated OrcSource");
+
+        // Pushing the same filter again is a no-op with no updated node.
+        let pushed_again = updated.try_pushdown_filters(vec![filter], &config)?;
+        assert!(matches!(pushed_again.filters.as_slice(), [PushedDown::No]));
+        assert!(pushed_again.updated_node.is_none());
         Ok(())
     }
 }

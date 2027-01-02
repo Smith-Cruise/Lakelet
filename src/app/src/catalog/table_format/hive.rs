@@ -8,6 +8,7 @@ mod hive_table_provider;
 pub mod hive_textfile_serde;
 mod hive_type;
 mod hive_utils;
+pub(crate) use data_file_format::orc::OrcFormatFactory;
 pub(crate) use hive_schema_utils::{GlueTableSchemaBuilder, HMSTableSchemaBuilder};
 pub(crate) use hive_utils::parse_statistics_from_table_properties;
 
